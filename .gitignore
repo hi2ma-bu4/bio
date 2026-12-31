@@ -2,6 +2,7 @@
 **/.astro/**
 **/.cache/astro/assets/**
 **/.cache/vite/**
+**/dist/**
 
 .DS_Store
 *.log
