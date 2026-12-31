@@ -13,12 +13,29 @@ const FIREWORKS_MS = 45_000;
 const PRELOAD_MS = 90_000;
 /** 確認用パラメータで指定できる最大秒数 */
 const DEMO_MAX_SECONDS = 3_600;
+/** HAPPY NEW YEAR のモールス符号（単語→文字→符号） */
+const MORSE_WORDS: string[][] = [
+	["....", ".-", ".--.", ".--.", "-.--"],
+	["-.", ".", ".--"],
+	["-.--", ".", ".-", ".-."],
+];
+/** モールス1単位の時間。全体で約10.3秒になり、挨拶表示15秒に収まる */
+const MORSE_UNIT_MS = 80;
 
 type Phase = "idle" | "counting" | "greeting" | "confetti" | "done" | "dismissed";
+
+interface DigitRefs {
+	root: HTMLElement;
+	track: HTMLElement;
+	current: string | null;
+	timer: number | null;
+}
 
 interface UnitRefs {
 	root: HTMLElement;
 	value: HTMLElement;
+	digits: DigitRefs[];
+	text: string;
 }
 
 interface OverlayRefs {
@@ -32,7 +49,9 @@ interface OverlayRefs {
 		seconds: UnitRefs;
 	};
 	greeting: HTMLElement;
-	greetingYear: HTMLElement;
+	greetingYearDigits: DigitRefs[];
+	morseSymbols: HTMLElement[];
+	progressFill: HTMLElement;
 }
 
 interface BgContainer {
@@ -70,6 +89,11 @@ let confettiReady: Promise<boolean> | null = null;
 let generation = 0;
 let lastAriaBucket = -1;
 let leaving = false;
+/** 年の入れ替えアニメーションを再生済みか（ページ遷移で再生し直さない） */
+let yearAnimated = false;
+/** モールス振動を鳴らしたか（再開時に鳴らし直さない） */
+let morsePlayed = false;
+let morseTimers: number[] = [];
 
 /**
  * 動きを減らす設定かどうか
@@ -104,24 +128,108 @@ function resolveTarget(now: Date): { targetMs: number; year: number } {
 }
 
 /**
+ * 数字1桁分のリールDOMを作る
+ * @returns リール要素への参照
+ */
+function createDigit(): DigitRefs {
+	const root = document.createElement("span");
+	root.className = "new-year-countdown__digit";
+	const track = document.createElement("span");
+	track.className = "new-year-countdown__digit-track";
+	root.appendChild(track);
+	return { root, track, current: null, timer: null };
+}
+
+/**
+ * リールに1文字だけを静止表示する
+ * @param digit - 対象リール
+ * @param ch - 表示する文字
+ */
+function setDigitStatic(digit: DigitRefs, ch: string): void {
+	if (digit.timer !== null) window.clearTimeout(digit.timer);
+	digit.timer = null;
+	digit.track.classList.remove("is-rolling");
+	digit.track.style.transitionDelay = "";
+	digit.track.style.transform = "";
+	const char = document.createElement("span");
+	char.className = "new-year-countdown__digit-char";
+	char.textContent = ch;
+	digit.track.replaceChildren(char);
+	digit.current = ch;
+}
+
+/**
+ * リールの数字を上下スライドで入れ替える
+ * カウントダウン（減る方向）は新しい数字が上から降りてきて古い数字が
+ * 下へ抜け、年の増加は新しい数字が下から上がってきて古い数字が上へ抜ける。
+ * @param digit - 対象リール
+ * @param ch - 新しい文字
+ * @param direction - "down" は新数字が上から、"up" は下から入る
+ * @param delayMs - 開始をずらす時間（桁ごとの時差用）
+ */
+function rollDigit(digit: DigitRefs, ch: string, direction: "down" | "up", delayMs = 0): void {
+	if (digit.current === ch) return;
+	if (digit.current === null || prefersReducedMotion()) {
+		setDigitStatic(digit, ch);
+		return;
+	}
+	if (digit.timer !== null) window.clearTimeout(digit.timer);
+	const oldChar = document.createElement("span");
+	oldChar.className = "new-year-countdown__digit-char";
+	oldChar.textContent = digit.current;
+	const newChar = document.createElement("span");
+	newChar.className = "new-year-countdown__digit-char";
+	newChar.textContent = ch;
+	// down: [新, 旧] を -1桁分ずらして旧を見せ、0へ戻すと新が降りてくる
+	// up:   [旧, 新] を 0 で旧を見せ、-1桁分へ動かすと新が上がってくる
+	digit.track.classList.remove("is-rolling");
+	digit.track.style.transitionDelay = "";
+	digit.track.replaceChildren(...(direction === "down" ? [newChar, oldChar] : [oldChar, newChar]));
+	digit.track.style.transform = direction === "down" ? "translateY(-1.05em)" : "translateY(0)";
+	digit.current = ch;
+	void digit.track.offsetWidth;
+	digit.track.classList.add("is-rolling");
+	digit.track.style.transitionDelay = `${delayMs}ms`;
+	digit.track.style.transform = direction === "down" ? "translateY(0)" : "translateY(-1.05em)";
+	digit.timer = window.setTimeout(() => setDigitStatic(digit, ch), delayMs + 560);
+}
+
+/**
  * 単位（日・時・分・秒）1つ分のDOMを作る
  * @param unitLabel - 単位の表示名
- * @returns ルート要素と値要素
+ * @param digitCount - 桁数
+ * @returns ルート要素とリールへの参照
  */
-function createUnit(unitLabel: string): UnitRefs {
+function createUnit(unitLabel: string, digitCount: number): UnitRefs {
 	const root = document.createElement("span");
 	root.className = "new-year-countdown__unit";
 
 	const value = document.createElement("span");
 	value.className = "new-year-countdown__value";
-	value.textContent = "--";
+	const digits = Array.from({ length: digitCount }, () => createDigit());
+	value.append(...digits.map((d) => d.root));
 
 	const label = document.createElement("span");
 	label.className = "new-year-countdown__unit-label";
 	label.textContent = unitLabel;
 
 	root.append(value, label);
-	return { root, value };
+	return { root, value, digits, text: "" };
+}
+
+/**
+ * 単位の表示をリールで更新する。変わった桁だけがスライドする
+ * @param unit - 対象単位
+ * @param text - 新しい文字列（数字のみ）
+ */
+function setUnit(unit: UnitRefs, text: string): void {
+	if (unit.text === text) return;
+	if (unit.digits.length !== text.length) {
+		unit.digits = Array.from({ length: text.length }, () => createDigit());
+		unit.value.replaceChildren(...unit.digits.map((d) => d.root));
+	}
+	[...text].forEach((ch, i) => rollDigit(unit.digits[i], ch, "down"));
+	unit.text = text;
 }
 
 /**
@@ -143,21 +251,63 @@ function createOverlay(): OverlayRefs {
 	const unitsRoot = document.createElement("div");
 	unitsRoot.className = "new-year-countdown__units";
 	unitsRoot.setAttribute("aria-hidden", "true");
-	const days = createUnit("日");
-	const hours = createUnit("時間");
-	const minutes = createUnit("分");
-	const seconds = createUnit("秒");
+	const days = createUnit("日", 1);
+	const hours = createUnit("時間", 2);
+	const minutes = createUnit("分", 2);
+	const seconds = createUnit("秒", 2);
 	unitsRoot.append(days.root, hours.root, minutes.root, seconds.root);
+
+	const progress = document.createElement("div");
+	progress.className = "new-year-countdown__progress";
+	progress.setAttribute("aria-hidden", "true");
+	const progressFill = document.createElement("div");
+	progressFill.className = "new-year-countdown__progress-fill";
+	progress.appendChild(progressFill);
 
 	const greeting = document.createElement("div");
 	greeting.className = "new-year-countdown__greeting";
 	greeting.hidden = true;
 	const greetingYear = document.createElement("span");
 	greetingYear.className = "new-year-countdown__greeting-year";
+	const greetingYearDigits = Array.from({ length: 4 }, () => createDigit());
+	const greetingYearSuffix = document.createElement("span");
+	greetingYearSuffix.textContent = "年";
+	greetingYear.append(...greetingYearDigits.map((d) => d.root), greetingYearSuffix);
+
 	const greetingText = document.createElement("span");
 	greetingText.className = "new-year-countdown__greeting-text";
-	greetingText.textContent = "あけましておめでとうございます";
-	greeting.append(greetingYear, greetingText);
+	greetingText.setAttribute("aria-label", "あけましておめでとうございます");
+	[..."あけましておめでとうございます"].forEach((ch, i) => {
+		const char = document.createElement("span");
+		char.className = "new-year-countdown__greeting-char";
+		char.setAttribute("aria-hidden", "true");
+		char.style.animationDelay = `${i * 45}ms`;
+		char.textContent = ch;
+		greetingText.appendChild(char);
+	});
+
+	// HAPPY NEW YEAR のモールス表示。振動と同期して光る
+	const morse = document.createElement("div");
+	morse.className = "new-year-countdown__morse";
+	morse.setAttribute("aria-hidden", "true");
+	const morseSymbols: HTMLElement[] = [];
+	for (const word of MORSE_WORDS) {
+		const wordEl = document.createElement("span");
+		wordEl.className = "new-year-countdown__morse-word";
+		for (const letter of word) {
+			const letterEl = document.createElement("span");
+			letterEl.className = "new-year-countdown__morse-letter";
+			for (const symbol of letter) {
+				const symbolEl = document.createElement("span");
+				symbolEl.className = symbol === "." ? "new-year-countdown__morse-dot" : "new-year-countdown__morse-dash";
+				letterEl.appendChild(symbolEl);
+				morseSymbols.push(symbolEl);
+			}
+			wordEl.appendChild(letterEl);
+		}
+		morse.appendChild(wordEl);
+	}
+	greeting.append(greetingYear, greetingText, morse);
 
 	const close = document.createElement("button");
 	close.type = "button";
@@ -166,8 +316,17 @@ function createOverlay(): OverlayRefs {
 	close.textContent = "×";
 	close.addEventListener("click", dismiss);
 
-	root.append(label, unitsRoot, greeting, close);
-	return { root, label, unitsRoot, units: { days, hours, minutes, seconds }, greeting, greetingYear };
+	root.append(label, unitsRoot, progress, greeting, close);
+	return {
+		root,
+		label,
+		unitsRoot,
+		units: { days, hours, minutes, seconds },
+		greeting,
+		greetingYearDigits,
+		morseSymbols,
+		progressFill,
+	};
 }
 
 /**
@@ -205,21 +364,15 @@ function renderCounting(remainingMs: number): void {
 
 	setText(refs.label, `${celebrationYear}年まで`);
 	refs.units.days.root.hidden = days === 0;
-	setText(refs.units.days.value, String(days));
-	setText(refs.units.hours.value, pad(hours));
-	setText(refs.units.minutes.value, pad(minutes));
-
-	const secondsText = pad(seconds);
-	if (refs.units.seconds.value.textContent !== secondsText) {
-		refs.units.seconds.value.textContent = secondsText;
-		// 最後の10秒だけ、秒が切り替わる瞬間に軽く脈打たせる
-		if (totalSeconds <= 10 && !prefersReducedMotion()) {
-			refs.units.seconds.root.classList.remove("is-tick");
-			void refs.units.seconds.root.offsetWidth;
-			refs.units.seconds.root.classList.add("is-tick");
-		}
-	}
+	setUnit(refs.units.days, String(days));
+	setUnit(refs.units.hours, pad(hours));
+	setUnit(refs.units.minutes, pad(minutes));
+	setUnit(refs.units.seconds, pad(seconds));
 	refs.root.classList.toggle("is-final-minute", remainingMs <= 60_000);
+	refs.root.classList.toggle("is-final-10", remainingMs <= 10_000);
+	// 最後の1分は金色の進捗バーが満ちていく
+	refs.progressFill.style.width =
+		remainingMs <= 60_000 ? `${Math.min(100, Math.max(0, (1 - remainingMs / 60_000) * 100))}%` : "0%";
 
 	// 読み上げは毎秒ではなく、分が変わったとき（最後は10秒ごと）だけ更新する
 	const ariaBucket = totalSeconds > 60 ? Math.ceil(totalSeconds / 60) : Math.ceil(totalSeconds / 10);
@@ -233,19 +386,110 @@ function renderCounting(remainingMs: number): void {
 }
 
 /**
- * 挨拶表示に切り替える
+ * HAPPY NEW YEAR をモールス信号で振動させ、表示も同期して光らせる
+ * 非対応環境と動きを減らす設定では振動させない。閉じたら stopMorse で止まる。
  */
-function renderGreeting(): void {
+function playMorse(): void {
+	if (morsePlayed || prefersReducedMotion() || !refs) return;
+	morsePlayed = true;
+	// 振動パターン（振動・休止の交互）と、符号ごとの点灯時刻を同じ走査で作る
+	const pattern: number[] = [];
+	const lightAt: { index: number; startMs: number; durationMs: number }[] = [];
+	let cursorMs = 0;
+	let symbolIndex = 0;
+	MORSE_WORDS.forEach((word, wordIndex) => {
+		word.forEach((letter, letterIndex) => {
+			[...letter].forEach((symbol, symbolPos) => {
+				const durationMs = (symbol === "." ? 1 : 3) * MORSE_UNIT_MS;
+				pattern.push(durationMs);
+				lightAt.push({ index: symbolIndex++, startMs: cursorMs, durationMs });
+				cursorMs += durationMs;
+				if (symbolPos < letter.length - 1) {
+					pattern.push(MORSE_UNIT_MS);
+					cursorMs += MORSE_UNIT_MS;
+				}
+			});
+			if (letterIndex < word.length - 1) {
+				pattern.push(MORSE_UNIT_MS * 3);
+				cursorMs += MORSE_UNIT_MS * 3;
+			}
+		});
+		if (wordIndex < MORSE_WORDS.length - 1) {
+			pattern.push(MORSE_UNIT_MS * 7);
+			cursorMs += MORSE_UNIT_MS * 7;
+		}
+	});
+	if (typeof navigator.vibrate === "function") {
+		try {
+			navigator.vibrate(pattern);
+		} catch {
+			// 振動できない環境では表示の点灯だけ行う
+		}
+	}
+	const symbols = refs.morseSymbols;
+	const gen = generation;
+	for (const { index, startMs, durationMs } of lightAt) {
+		morseTimers.push(
+			window.setTimeout(() => {
+				if (gen !== generation) return;
+				symbols[index]?.classList.add("is-lit");
+				morseTimers.push(
+					window.setTimeout(() => symbols[index]?.classList.remove("is-lit"), durationMs),
+				);
+			}, startMs),
+		);
+	}
+}
+
+/**
+ * モールス振動と点灯を止める（閉じたとき・ページ遷移時）
+ */
+function stopMorse(): void {
+	for (const timer of morseTimers) window.clearTimeout(timer);
+	morseTimers = [];
+	if (typeof navigator.vibrate === "function") {
+		try {
+			navigator.vibrate(0);
+		} catch {
+			// 止められなくても表示側は止まっている
+		}
+	}
+	refs?.morseSymbols.forEach((el) => el.classList.remove("is-lit"));
+}
+
+/**
+ * 挨拶表示に切り替える
+ * 年は前年の数字から新年の数字へ、桁ごとに時差を付けて入れ替える。
+ * 変わらない桁は軽く光らせて、年が切り替わったことを伝える。
+ * @param animateYear - 年の入れ替えとモールスを再生するか（年明けの瞬間だけ）
+ */
+function renderGreeting(animateYear = false): void {
 	if (!refs || targetMs === null || celebrationYear === null) return;
-	refs.root.classList.remove("is-final-minute");
+	refs.root.classList.remove("is-final-minute", "is-final-10");
 	refs.root.classList.add("is-greeting");
 	refs.root.setAttribute("role", "status");
 	refs.root.removeAttribute("aria-live");
 	refs.root.removeAttribute("aria-label");
 	setText(refs.label, "HAPPY NEW YEAR");
-	setText(refs.greetingYear, `${celebrationYear}年`);
+	const prevYear = String(celebrationYear - 1).padStart(4, "0");
+	const nextYear = String(celebrationYear).padStart(4, "0");
+	if (animateYear && !yearAnimated && !prefersReducedMotion()) {
+		yearAnimated = true;
+		refs.greetingYearDigits.forEach((digit, i) => {
+			setDigitStatic(digit, prevYear[i]);
+			if (prevYear[i] === nextYear[i]) {
+				digit.root.classList.add("is-year-glow");
+				digit.root.style.animationDelay = `${i * 140}ms`;
+			} else {
+				rollDigit(digit, nextYear[i], "up", i * 140);
+			}
+		});
+	} else {
+		refs.greetingYearDigits.forEach((digit, i) => setDigitStatic(digit, nextYear[i]));
+	}
 	refs.greeting.hidden = false;
 	refs.unitsRoot.hidden = true;
+	if (animateYear) playMorse();
 }
 
 /**
@@ -350,6 +594,7 @@ function clearTimers(): void {
  * 表示物を取り除く（状態は保持する。ページ遷移後の再開用）
  */
 function detach(): void {
+	stopMorse();
 	clearTimers();
 	document.removeEventListener("visibilitychange", onVisibilityChange);
 	refs?.root.remove();
@@ -473,7 +718,7 @@ function celebrate(): void {
 	fireworksEndsMs = Math.max(now, targetMs) + FIREWORKS_MS;
 	if (tickTimer !== null) window.clearTimeout(tickTimer);
 	tickTimer = null;
-	renderGreeting();
+	renderGreeting(true);
 	// 花火の間に紙吹雪も先読みし、終了と同時に切り替えられるようにする
 	preloadConfetti();
 	void showBg("fireworks", generation);
