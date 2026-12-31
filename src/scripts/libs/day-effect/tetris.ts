@@ -655,6 +655,12 @@ export class Tetris {
 	 * @param e - キーボードイベント
 	 */
 	handleKey(e: KeyboardEvent) {
+		if (e.ctrlKey || e.metaKey || e.altKey) return;
+		const t = e.target as HTMLElement | null;
+		if (t?.closest("input,textarea,select,[contenteditable]")) return;
+		const key = e.key.toLowerCase();
+		if (!["arrowleft","arrowright","arrowdown","arrowup","a","d","s","w","j","l","k","i"].includes(key)) return;
+		if (key.startsWith("arrow")) e.preventDefault();
 		this.isAutoMode = false;
 		this.isOpenerActive = false; // ユーザーが触ったら定石中止
 		this.lastInputTime = Date.now();

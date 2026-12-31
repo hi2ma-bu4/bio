@@ -39,15 +39,21 @@ class MobileCommandCenter {
 			}
 		};
 
-		document.addEventListener("touchstart", handleTap, { passive: true });
 		document.addEventListener("click", handleTap);
+		document.addEventListener("astro:before-swap", () => {
+			this.overlay?.remove();
+			this.overlay = null;
+			this.inputBuffer = "";
+			removeStyle("mobile-command-style");
+		});
 	}
 
 	/**
 	 * 仮想キーボードを表示する
 	 */
 	private showKeyboard() {
-		if (this.overlay) return;
+		if (this.overlay?.isConnected) return;
+		this.overlay = null;
 
 		addStyle(mobileCommandStyles, "mobile-command-style");
 
@@ -143,8 +149,8 @@ class MobileCommandCenter {
 	private executeCommand(cmd: string) {
 		const chars = cmd.split("");
 		chars.forEach((char) => {
-			window.dispatchEvent(new KeyboardEvent("keydown", { key: char.toUpperCase() }));
-			window.dispatchEvent(new KeyboardEvent("keyup", { key: char.toUpperCase() }));
+			window.dispatchEvent(new KeyboardEvent("keydown", { key: char.toUpperCase(), code: `Key${char.toUpperCase()}` }));
+			window.dispatchEvent(new KeyboardEvent("keyup", { key: char.toUpperCase(), code: `Key${char.toUpperCase()}` }));
 		});
 		window.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
 		window.dispatchEvent(new KeyboardEvent("keyup", { key: "Enter" }));

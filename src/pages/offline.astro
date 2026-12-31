@@ -1,0 +1,21 @@
+---
+import HomeIcon from "astro-heroicons/solid/Home.astro";
+import { BASE_DIR } from "../config";
+import ErrorLayout from "../layouts/ErrorLayout.astro";
+---
+
+<ErrorLayout title="Offline" description="オフラインのためページを表示できません。">
+	<section class="text-center py-20">
+		<h1 class="text-6xl md:text-8xl font-extrabold mb-8">
+			<span class="text-transparent bg-clip-text bg-linear-to-r from-sky-500 to-indigo-600 dark:from-sky-400 dark:to-indigo-500"> Offline </span>
+		</h1>
+		<h2 class="text-2xl md:text-3xl font-bold mb-6 text-slate-800 dark:text-slate-200">オフラインです</h2>
+		<p class="text-lg text-slate-600 dark:text-slate-400 mb-12 max-w-md mx-auto">接続が回復したら、もう一度お試しください。キャッシュ済みのページはそのまま開けます。</p>
+		<div class="flex justify-center">
+			<a href={BASE_DIR} class="inline-flex items-center gap-2 px-6 py-3 rounded-lg text-lg font-medium bg-primary-600 text-white hover:bg-primary-700 transition-colors shadow-lg">
+				<HomeIcon class="w-5 h-5" />
+				トップページに戻る
+			</a>
+		</div>
+	</section>
+</ErrorLayout>

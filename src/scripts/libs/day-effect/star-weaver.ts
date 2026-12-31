@@ -79,6 +79,8 @@ class StarWeaver {
 	private animationFrameId: number | null = null;
 	/** クリックハンドラ */
 	private clickHandler: ((e: MouseEvent) => void) | null = null;
+	/** リサイズハンドラ */
+	private resizeHandler: (() => void) | null = null;
 
 	/**
 	 * ゲームを開始する
@@ -100,9 +102,15 @@ class StarWeaver {
 		this.resize();
 		this.ctx = this.canvas.getContext("2d");
 
-		this.clickHandler = (e: MouseEvent) => this.addStar(e.clientX, e.clientY);
-		this.canvas.addEventListener("mousedown", this.clickHandler);
-		window.addEventListener("resize", () => this.resize());
+		this.clickHandler = (e: MouseEvent) => {
+			if (e.button !== 0) return;
+			const t = e.target as Element | null;
+			if (t?.closest("a,button,input,textarea,select,label,dialog,[role='button']")) return;
+			this.addStar(e.clientX, e.clientY);
+		};
+		window.addEventListener("mousedown", this.clickHandler);
+		this.resizeHandler = () => this.resize();
+		window.addEventListener("resize", this.resizeHandler);
 
 		this.loop();
 	}
@@ -170,8 +178,9 @@ class StarWeaver {
 					life: 1,
 				});
 				this.currentTemplate = null; // 次回クリック時に新しいものを選択
-				// テンプレート以外の星をフェードアウト
+				// 完成した星座の星は次の星座のスロットを埋めないよう印を外す
 				this.stars = this.stars.filter((s) => s.templateIdx !== undefined);
+				this.stars.forEach((s) => (s.templateIdx = undefined));
 			}
 		}
 	}
@@ -254,7 +263,12 @@ class StarWeaver {
 	 */
 	public stop() {
 		if (this.animationFrameId) cancelAnimationFrame(this.animationFrameId);
-		if (this.clickHandler && this.canvas) this.canvas.removeEventListener("mousedown", this.clickHandler);
+		if (this.clickHandler) window.removeEventListener("mousedown", this.clickHandler);
+		if (this.resizeHandler) window.removeEventListener("resize", this.resizeHandler);
+		this.clickHandler = null;
+		this.resizeHandler = null;
+		this.currentTemplate = null;
+		this.completedNames = [];
 		this.container?.remove();
 		this.container = null;
 		this.canvas = null;

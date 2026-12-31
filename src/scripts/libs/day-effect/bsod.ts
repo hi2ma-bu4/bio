@@ -164,6 +164,8 @@ class BsodController {
 	private finishTimer: number | null = null;
 	/** キーダウンイベント解除関数 */
 	private cleanupKeydown: (() => void) | null = null;
+	/** タップイベント解除関数 */
+	private cleanupTap: (() => void) | null = null;
 	/** オーバーレイ要素 */
 	private overlay: HTMLElement | null = null;
 	/** 進捗表示ラベル */
@@ -216,6 +218,8 @@ class BsodController {
 		}
 		this.cleanupKeydown?.();
 		this.cleanupKeydown = null;
+		this.cleanupTap?.();
+		this.cleanupTap = null;
 
 		this.overlay?.remove();
 		this.overlay = null;
@@ -254,7 +258,7 @@ class BsodController {
 						<p>Stop code: ${this.scenario.stopCode}</p>
 						<p>What failed: ${this.scenario.failedModule}</p>
 						<p>Failure bucket ID: ${this.scenario.bucketId}-${this.sessionId}</p>
-						<p class="bsod-screen__hint">Press ESC to close this screen.</p>
+						<p class="bsod-screen__hint">Press ESC or tap to close this screen.</p>
 					</div>
 				</div>
 			</div>
@@ -266,6 +270,7 @@ class BsodController {
 		this.overlay = overlay;
 		this.progressLabel = overlay.querySelector<HTMLElement>("[data-bsod-progress]");
 		this.cleanupKeydown = this.attachEscapeHandler();
+		this.cleanupTap = this.attachTapHandler(overlay);
 
 		const qrCanvas = overlay.querySelector<HTMLCanvasElement>("[data-bsod-qr]");
 		if (qrCanvas) {
@@ -288,6 +293,24 @@ class BsodController {
 		document.addEventListener("keydown", onKeydown, true);
 		return () => {
 			document.removeEventListener("keydown", onKeydown, true);
+		};
+	}
+
+	/**
+	 * タップ／クリックで閉じるリスナーを登録する（モバイルには ESC が無いため）
+	 * 表示直後の誤タップで即閉じないよう、短い猶予を置く
+	 * @param overlay - オーバーレイ要素
+	 * @returns 解除関数
+	 */
+	private attachTapHandler(overlay: HTMLElement): () => void {
+		const shownAt = Date.now();
+		const onPointerDown = () => {
+			if (Date.now() - shownAt < 600) return;
+			this.destroy();
+		};
+		overlay.addEventListener("pointerdown", onPointerDown);
+		return () => {
+			overlay.removeEventListener("pointerdown", onPointerDown);
 		};
 	}
 

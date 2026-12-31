@@ -258,6 +258,9 @@ class RandomEffectController {
 						this.textNodes.delete(target);
 						continue;
 					}
+					// 自分が書いたランダム文字列を原文と誤認しない
+					const existing = this.textNodes.get(target);
+					if (existing && (target.textContent ?? "") === existing.lastRendered) continue;
 					this.textNodes.set(target, this.createRenderState(target.textContent ?? "", target.parentElement));
 					continue;
 				}

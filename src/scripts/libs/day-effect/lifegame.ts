@@ -74,6 +74,7 @@ class LifeGameEffect {
 		window.addEventListener("pointermove", this.handlePointerMove, { passive: true });
 		window.addEventListener("pointerleave", this.handlePointerLeave, { passive: true });
 		window.addEventListener("pointercancel", this.handlePointerLeave, { passive: true });
+		window.addEventListener("pointerup", this.handlePointerLeave, { passive: true });
 
 		this.resize(true);
 		this.frameId = requestAnimationFrame(this.loop);
@@ -92,6 +93,7 @@ class LifeGameEffect {
 		window.removeEventListener("pointermove", this.handlePointerMove);
 		window.removeEventListener("pointerleave", this.handlePointerLeave);
 		window.removeEventListener("pointercancel", this.handlePointerLeave);
+		window.removeEventListener("pointerup", this.handlePointerLeave);
 		this.pointerCell = null;
 		this.canvas.remove();
 		removeStyle("lifegame-style");

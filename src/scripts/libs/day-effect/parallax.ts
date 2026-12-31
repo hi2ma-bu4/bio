@@ -10,7 +10,7 @@ const defaultOptions: ParallaxOptions = {
 	layers: [
 		"main",
 		"#logo",
-		".work-card", // 注意: このクラスが存在することを確認するか、タグ/ID でターゲットにする必要がある
+		"[id^='work-card-']",
 		"footer",
 		"#bg-canvas",
 	],

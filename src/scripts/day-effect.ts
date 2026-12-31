@@ -39,6 +39,7 @@ function syncPageTheme(pageThemeClass: string): void {
 	document.addEventListener("astro:before-swap", (event) => {
 		(event as Event & { newDocument: Document }).newDocument.body.classList.add(pageThemeClass);
 	});
+	document.addEventListener("astro:after-swap", () => document.body.classList.add(pageThemeClass));
 }
 
 /**
@@ -286,6 +287,10 @@ async function initParticles() {
 			const { loadNewYearPreset } = await import("./libs/tsparticles/new-year");
 			loadPreset = loadNewYearPreset;
 			pageThemeClass = "theme-gold";
+			// 遷移で head が差し替わると theme-gold の注入 style が消えるため入れ直す
+			lifecycle.addUpdate(() => {
+				import("@tsparticles/engine").then(({ tsParticles }) => loadNewYearPreset(tsParticles, false));
+			});
 			break;
 		}
 		default: {

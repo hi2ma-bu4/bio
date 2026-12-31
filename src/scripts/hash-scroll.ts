@@ -42,7 +42,8 @@ function scrollToHash() {
 		return;
 	}
 
-	const id = decodeURIComponent(hash.substring(1));
+	let id: string;
+	try { id = decodeURIComponent(hash.substring(1)); } catch { window.__NEXT_SCROLL_BEHAVIOR__ = undefined; return; }
 	const target = document.getElementById(id);
 
 	if (target) {

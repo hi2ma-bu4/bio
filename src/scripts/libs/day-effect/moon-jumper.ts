@@ -47,17 +47,21 @@ class MoonJumper {
 	private resizeHandler: (() => void) | null = null;
 	/** スクロールロックハンドラ */
 	private scrollLockHandler: ((e: Event) => void) | null = null;
+	/** 世代番号 */
+	private generation = 0;
 
 	/**
 	 * ゲームを開始する
 	 */
 	public async start() {
 		if (this.container) return;
+		const gen = ++this.generation;
 
 		// 1. 最下部までスクロール
 		window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" });
 		// スクロール完了を待機
 		await new Promise((resolve) => setTimeout(resolve, 1000));
+		if (gen !== this.generation) return;
 
 		// 2. スクロールをロック
 		this.lockScroll();
@@ -491,6 +495,7 @@ class MoonJumper {
 	 * ゲームを停止し、全リソースを解放する
 	 */
 	public stop() {
+		this.generation++;
 		this.unlockScroll();
 		if (this.animationFrameId) cancelAnimationFrame(this.animationFrameId);
 		if (this.runner) Runner.stop(this.runner);
@@ -507,22 +512,25 @@ class MoonJumper {
 		updateTheme(); // ストレージまたは自動設定から元のテーマを使用
 		updateAllToggleButtonsUI();
 
-		if (this.container) {
-			this.container.style.opacity = "0";
+		// 旧コンテナはフェード用に切り離して保持し、再開を塞がない
+		const oldContainer = this.container;
+		this.container = null;
+		this.engine = null;
+		this.runner = null;
+		this.rabbit = null;
+		this.rabbitEl = null;
+		this.heightEl = null;
+		this.leftWall = null;
+		this.rightWall = null;
+		this.platforms = [];
+		this.clouds = [];
+		this.stars = [];
+		this.inSpace = false;
+		if (oldContainer) {
+			oldContainer.style.opacity = "0";
 			setTimeout(() => {
-				this.container?.remove();
-				this.container = null;
-				removeStyle("moon-jumper-style");
-				this.engine = null;
-				this.runner = null;
-				this.rabbit = null;
-				this.rabbitEl = null;
-				this.heightEl = null;
-				this.leftWall = null;
-				this.rightWall = null;
-				this.platforms = [];
-				this.clouds = [];
-				this.stars = [];
+				oldContainer.remove();
+				if (!this.container) removeStyle("moon-jumper-style");
 			}, 1000);
 		}
 	}

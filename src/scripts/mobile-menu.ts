@@ -43,6 +43,7 @@ function initMobileMenu() {
 	}
 
 	let focusTrap: ReturnType<typeof createFocusTrap> | null = null;
+	let menuLocked = false;
 	let removeEscape: (() => void) | null = null;
 
 	function closeMobileMenu() {
@@ -92,7 +93,7 @@ function initMobileMenu() {
 			});
 
 			if (isOpen) {
-				lockBodyScroll();
+				if (!menuLocked) { lockBodyScroll(); menuLocked = true; }
 				focusTrap = createFocusTrap(nav);
 				focusTrap.activate();
 				if (!removeEscape) removeEscape = addEscapeListener(closeMobileMenu);
@@ -105,7 +106,7 @@ function initMobileMenu() {
 					removeEscape();
 					removeEscape = null;
 				}
-				unlockBodyScroll();
+				if (menuLocked) { unlockBodyScroll(); menuLocked = false; }
 			}
 		}
 	}
@@ -115,6 +116,21 @@ function initMobileMenu() {
 
 	// Astro のクライアント遷移後にもメニューを閉じる
 	window.addEventListener("astro:after-swap", closeMobileMenu);
+	// persist されたヘッダー／メニューの現在地表示を遷移先に合わせる
+	window.addEventListener("astro:after-swap", () => {
+		document.querySelectorAll<HTMLAnchorElement>("nav ul a[href]").forEach((a) => {
+			const current = new URL(a.href).pathname === location.pathname;
+			a.classList.toggle("font-bold", current);
+			a.classList.toggle("text-primary-600", current);
+			a.classList.toggle("dark:text-primary-400", current);
+			if (current) a.setAttribute("aria-current", "page");
+			else a.removeAttribute("aria-current");
+		});
+	});
+	// 開いたまま md 以上になったら閉じてスクロールロックを残さない
+	window.matchMedia("(min-width: 768px)").addEventListener?.("change", (e) => {
+		if (e.matches) closeMobileMenu();
+	});
 
 	// チェックボックスの変更で表示状態を反映
 	checkbox.addEventListener("change", updateMenuFocus);

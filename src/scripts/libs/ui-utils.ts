@@ -1,11 +1,14 @@
 // 共通ユーティリティ: スクロールロックとフォーカストラップ
 let _savedBodyStyle: { position: string; top: string; overflow: string } | null = null;
 let _scrollTop = 0;
+let _lockCount = 0;
 
 /**
  * bodyのスクロールをロックする
  */
 export function lockBodyScroll() {
+	_lockCount++;
+	if (_lockCount > 1) return;
 	_scrollTop = window.scrollY || document.documentElement.scrollTop || 0;
 	_savedBodyStyle = {
 		position: document.body.style.position || "",
@@ -22,6 +25,8 @@ export function lockBodyScroll() {
  * bodyのスクロールのロックを解除する
  */
 export function unlockBodyScroll() {
+	if (_lockCount > 0) _lockCount--;
+	if (_lockCount > 0) return;
 	if (_savedBodyStyle) {
 		document.body.style.position = _savedBodyStyle.position;
 		document.body.style.top = _savedBodyStyle.top;
@@ -230,10 +235,7 @@ export async function loadFont(fontName: string, fontUrl: string, querySelector:
 		document.fonts.add(f);
 
 		function init() {
-			const style = document.createElement("style");
-			style.textContent = `${querySelector} {font-family: "${fontName}", var(--base-font) !important;}`;
-			style.id = `loadFont-${fontName}`;
-			document.head.appendChild(style);
+			addStyle(`${querySelector} {font-family: "${fontName}", var(--base-font) !important;}`, `loadFont-${fontName}`);
 		}
 		return init;
 	} catch (e) {
