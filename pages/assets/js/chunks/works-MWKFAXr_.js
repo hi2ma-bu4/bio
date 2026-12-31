@@ -1,4 +1,4 @@
-import { B as BASE_DIR } from './Header-CiuKw25D.js';
+import { B as BASE_DIR } from './Header-CckMAlv-.js';
 
 const imageKanjiSearch = new Proxy({"src":"/bio/assets/imgs/kanjiSearch-MvCyfFl0.png","width":1541,"height":792,"format":"png"}, {
 						get(target, name, receiver) {
@@ -6,9 +6,9 @@ const imageKanjiSearch = new Proxy({"src":"/bio/assets/imgs/kanjiSearch-MvCyfFl0
 								return structuredClone(target);
 							}
 							if (name === 'fsPath') {
-								return "C:/Users/snows/Documents/Program/js/bio/src/imgs/kanjiSearch.png";
+								return "/home/runner/work/bio/bio/src/imgs/kanjiSearch.png";
 							}
-							if (target[name] !== undefined && globalThis.astroAsset) globalThis.astroAsset?.referencedImages.add("C:/Users/snows/Documents/Program/js/bio/src/imgs/kanjiSearch.png");
+							if (target[name] !== undefined && globalThis.astroAsset) globalThis.astroAsset?.referencedImages.add("/home/runner/work/bio/bio/src/imgs/kanjiSearch.png");
 							return target[name];
 						}
 					});
@@ -19,9 +19,9 @@ const imageMandelbrot = new Proxy({"src":"/bio/assets/imgs/mandelbrot-CexUXTt_.p
 								return structuredClone(target);
 							}
 							if (name === 'fsPath') {
-								return "C:/Users/snows/Documents/Program/js/bio/src/imgs/mandelbrot.png";
+								return "/home/runner/work/bio/bio/src/imgs/mandelbrot.png";
 							}
-							if (target[name] !== undefined && globalThis.astroAsset) globalThis.astroAsset?.referencedImages.add("C:/Users/snows/Documents/Program/js/bio/src/imgs/mandelbrot.png");
+							if (target[name] !== undefined && globalThis.astroAsset) globalThis.astroAsset?.referencedImages.add("/home/runner/work/bio/bio/src/imgs/mandelbrot.png");
 							return target[name];
 						}
 					});
@@ -32,9 +32,9 @@ const imageMidiFallingBar = new Proxy({"src":"/bio/assets/imgs/midiFallingBar-B4
 								return structuredClone(target);
 							}
 							if (name === 'fsPath') {
-								return "C:/Users/snows/Documents/Program/js/bio/src/imgs/midiFallingBar.png";
+								return "/home/runner/work/bio/bio/src/imgs/midiFallingBar.png";
 							}
-							if (target[name] !== undefined && globalThis.astroAsset) globalThis.astroAsset?.referencedImages.add("C:/Users/snows/Documents/Program/js/bio/src/imgs/midiFallingBar.png");
+							if (target[name] !== undefined && globalThis.astroAsset) globalThis.astroAsset?.referencedImages.add("/home/runner/work/bio/bio/src/imgs/midiFallingBar.png");
 							return target[name];
 						}
 					});
@@ -45,9 +45,9 @@ const imageTool2048 = new Proxy({"src":"/bio/assets/imgs/tool2048-CsWU_2ZT.png",
 								return structuredClone(target);
 							}
 							if (name === 'fsPath') {
-								return "C:/Users/snows/Documents/Program/js/bio/src/imgs/tool2048.png";
+								return "/home/runner/work/bio/bio/src/imgs/tool2048.png";
 							}
-							if (target[name] !== undefined && globalThis.astroAsset) globalThis.astroAsset?.referencedImages.add("C:/Users/snows/Documents/Program/js/bio/src/imgs/tool2048.png");
+							if (target[name] !== undefined && globalThis.astroAsset) globalThis.astroAsset?.referencedImages.add("/home/runner/work/bio/bio/src/imgs/tool2048.png");
 							return target[name];
 						}
 					});
@@ -182,4 +182,4 @@ const workItemsMap = worksData.reduce(
 );
 
 export { workItemsMap as a, worksData as w };
-//# sourceMappingURL=works-CSzbrT62.js.map
+//# sourceMappingURL=works-MWKFAXr_.js.map
