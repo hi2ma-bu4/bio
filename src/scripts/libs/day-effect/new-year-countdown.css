@@ -219,3 +219,216 @@
 		text-shadow: none;
 	}
 }
+
+/* --- 数字リール（上下スライド） --- */
+.new-year-countdown__value {
+	display: inline-flex;
+	justify-content: center;
+}
+
+.new-year-countdown__digit {
+	display: inline-block;
+	width: 0.62em;
+	height: 1.05em;
+	margin: 0 0.02em;
+	border-radius: 0.12em;
+	background: rgba(255, 215, 94, 0.07);
+	box-shadow: inset 0 0 0 1px rgba(245, 197, 66, 0.18);
+	overflow: hidden;
+	vertical-align: top;
+}
+
+.new-year-countdown__digit-track {
+	display: flex;
+	flex-direction: column;
+	will-change: transform;
+}
+
+.new-year-countdown__digit-track.is-rolling {
+	transition: transform 500ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.new-year-countdown__digit-char {
+	display: block;
+	height: 1.05em;
+	line-height: 1.05em;
+	text-align: center;
+}
+
+/* --- 最後の10秒: 金色の脈動と数字の強調 --- */
+.new-year-countdown.is-final-10 {
+	animation:
+		new-year-countdown-in 480ms cubic-bezier(0.22, 1, 0.36, 1) both,
+		new-year-countdown-pulse 1s ease-in-out 480ms infinite;
+}
+
+.new-year-countdown.is-final-10 .new-year-countdown__value {
+	color: #ffd75e;
+	text-shadow:
+		0 0 22px rgba(245, 197, 66, 0.75),
+		0 0 44px rgba(245, 197, 66, 0.35);
+}
+
+.new-year-countdown.is-final-10 .new-year-countdown__label {
+	color: #ffd75e;
+}
+
+@keyframes new-year-countdown-pulse {
+	0%,
+	100% {
+		border-color: rgba(245, 197, 66, 0.95);
+		box-shadow:
+			inset 0 0 0 3px rgba(10, 12, 24, 0.88),
+			inset 0 0 0 4px rgba(245, 197, 66, 0.55),
+			0 0 24px rgba(245, 197, 66, 0.35),
+			0 12px 32px rgba(0, 0, 0, 0.45);
+	}
+	50% {
+		border-color: rgba(255, 215, 94, 1);
+		box-shadow:
+			inset 0 0 0 3px rgba(10, 12, 24, 0.88),
+			inset 0 0 0 4px rgba(255, 215, 94, 0.9),
+			0 0 44px rgba(245, 197, 66, 0.65),
+			0 12px 32px rgba(0, 0, 0, 0.45);
+	}
+}
+
+/* --- 最後の1分の進捗バー --- */
+.new-year-countdown__progress {
+	height: 3px;
+	margin-top: 0.55rem;
+	border-radius: 999px;
+	background: rgba(255, 248, 225, 0.14);
+	overflow: hidden;
+}
+
+.new-year-countdown__progress-fill {
+	height: 100%;
+	width: 0%;
+	border-radius: inherit;
+	background: linear-gradient(90deg, #b91c1c, #f5c542, #ffd75e);
+	transition: width 1s linear;
+}
+
+.new-year-countdown.is-greeting .new-year-countdown__progress {
+	display: none;
+}
+
+/* --- 挨拶: 年リールと1文字ずつの登場 --- */
+.new-year-countdown__greeting-year {
+	display: inline-flex;
+	justify-content: center;
+	align-items: flex-start;
+}
+
+.new-year-countdown__greeting-year .new-year-countdown__digit.is-year-glow {
+	animation: new-year-countdown-year-glow 900ms ease-out both;
+}
+
+@keyframes new-year-countdown-year-glow {
+	0% {
+		color: #f5c542;
+		text-shadow: none;
+	}
+	40% {
+		color: #fff3c4;
+		text-shadow: 0 0 26px rgba(255, 215, 94, 0.95);
+	}
+	100% {
+		color: #f5c542;
+		text-shadow: 0 0 18px rgba(245, 197, 66, 0.35);
+	}
+}
+
+.new-year-countdown__greeting-char {
+	display: inline-block;
+	animation: new-year-countdown-char-in 560ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes new-year-countdown-char-in {
+	from {
+		opacity: 0;
+		transform: translateY(0.45em) scale(0.92);
+	}
+	to {
+		opacity: 1;
+		transform: translateY(0) scale(1);
+	}
+}
+
+/* --- HAPPY NEW YEAR モールス表示 --- */
+.new-year-countdown__morse {
+	display: flex;
+	justify-content: center;
+	align-items: center;
+	gap: 0.55rem;
+	width: 100%;
+	margin-top: 0.6rem;
+}
+
+.new-year-countdown__morse-word {
+	display: inline-flex;
+	gap: 0.28rem;
+}
+
+.new-year-countdown__morse-letter {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.12rem;
+}
+
+.new-year-countdown__morse-dot,
+.new-year-countdown__morse-dash {
+	display: inline-block;
+	height: 0.28rem;
+	flex: 0 1 auto;
+	min-width: 2px;
+	border-radius: 999px;
+	background: rgba(255, 248, 225, 0.22);
+	transition:
+		background 60ms linear,
+		box-shadow 60ms linear;
+}
+
+.new-year-countdown__morse-dot {
+	width: 0.28rem;
+}
+
+.new-year-countdown__morse-dash {
+	width: 0.68rem;
+}
+
+.new-year-countdown__morse-dot.is-lit,
+.new-year-countdown__morse-dash.is-lit {
+	background: #ffd75e;
+	box-shadow: 0 0 12px rgba(255, 215, 94, 0.9);
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.new-year-countdown.is-final-10,
+	.new-year-countdown__greeting-char,
+	.new-year-countdown__greeting-year .new-year-countdown__digit.is-year-glow {
+		animation: none;
+	}
+
+	.new-year-countdown__digit-track.is-rolling,
+	.new-year-countdown__progress-fill,
+	.new-year-countdown__morse-dot,
+	.new-year-countdown__morse-dash {
+		transition: none;
+	}
+}
+
+@media (forced-colors: active) {
+	.new-year-countdown__progress {
+		background: Canvas;
+		border: 1px solid CanvasText;
+	}
+
+	.new-year-countdown__progress-fill,
+	.new-year-countdown__morse-dot,
+	.new-year-countdown__morse-dash {
+		background: CanvasText;
+		box-shadow: none;
+	}
+}
