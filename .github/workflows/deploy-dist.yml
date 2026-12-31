@@ -3,6 +3,14 @@ name: Deploy to gh-pages
 on:
     push:
         branches: [main]
+        # ビルド結果に影響しない変更だけのpushでは起動しない
+        # (全ファイルがここに一致した場合のみスキップされる)
+        paths-ignore:
+            - ".vscode/**"
+            - "*.code-workspace"
+            - "reports/**"
+            - "dist/**"
+    workflow_dispatch:
 
 permissions:
     contents: write
@@ -22,6 +30,31 @@ jobs:
               with:
                   ref: main
 
+            - name: Setup Node.js
+              uses: actions/setup-node@v4
+              with:
+                  # package.jsonのvolta指定に合わせる
+                  node-version: "24.11.0"
+                  cache: npm
+                  cache-dependency-path: package-lock.json
+
+            - name: Cache build artifacts
+              uses: actions/cache@v4
+              with:
+                  path: |
+                      .cache
+                      .astro
+                  key: ${{ runner.os }}-astro-${{ hashFiles('package-lock.json') }}-${{ hashFiles('src/**', 'public/**', 'astro.config.ts') }}
+                  restore-keys: |
+                      ${{ runner.os }}-astro-${{ hashFiles('package-lock.json') }}-
+                      ${{ runner.os }}-astro-
+
+            - name: Install dependencies
+              run: npm ci
+
+            - name: Build
+              run: npm run build
+
             - name: Checkout gh-pages branch
               uses: actions/checkout@v3
               with:
@@ -32,8 +65,9 @@ jobs:
               run: |
                   rm -rf ./gh-pages/pages/ || true
                   mkdir -p ./gh-pages/pages/
-                  cp -r ./dist/* ./gh-pages/pages/
-                  cp -r ./gh-pages/public/* ./gh-pages/pages/ || true
+                  cp -r ./dist/. ./gh-pages/pages/
+                  # 子リポジトリ取り込み分 (public/) を上から重ねる
+                  cp -r ./gh-pages/public/. ./gh-pages/pages/ || true
 
             - name: Commit & Push to pages
               id: check_diff
