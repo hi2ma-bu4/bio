@@ -6,6 +6,7 @@ import gravityStyles from "./gravity.css?inline";
 // --- 型定義 ---
 interface PhysicsBox {
 	element: HTMLElement;
+	placeholder: HTMLElement;
 	body: Matter.Body;
 	w: number;
 	h: number;
@@ -21,7 +22,12 @@ interface PhysicsRect {
 }
 
 // --- 定数 ---
-const defaultSelectors: string[] = ["p", "h1", "h2", "h3", "h4", "h5", "h6", "span", "a", "img", "span", "button", "input", "li", "i", "dialog"];
+const defaultSelectors: string[] = ["p", "h1", "h2", "h3", "h4", "h5", "h6", "span", "a", "img", "button", "input", "li", "i"];
+// div/label の形をした操作部品（カード全体がボタン、メニューラベル等）は、
+// 中身だけ落とすと透明な当たり判定だけが元の場所に残るため、部品ごと対象にする。
+const defaultInteractiveSelectors: string[] = ['[role="button"]', "label[for]"];
+const MAX_PHYSICS_BOXES: number = 80;
+const MIN_VISIBLE_RATIO: number = 0.6;
 const DRAG_THRESHOLD: number = 5; // ピクセル
 const RESPAWN_DELAY_MS: number = 1500;
 const RESPAWN_TOP_OFFSET: number = 96;
@@ -202,36 +208,177 @@ function isAriaHidden(element: HTMLElement): boolean {
 	let current: HTMLElement | null = element;
 	while (current) {
 		if (current.getAttribute("aria-hidden") === "true") return true;
-		if (current.hidden) return true;
 		if (current.hasAttribute("inert")) return true;
-		if (current instanceof HTMLDialogElement && !current.open) return true;
+		if (current instanceof HTMLDialogElement) return true;
+		if (current.tagName === "TEMPLATE") return true;
+		if (current.hasAttribute("data-gravity-ignore")) return true;
 		current = current.parentElement;
 	}
 	return false;
 }
 
 /**
- * 要素がレンダリング可能（物理化対象）かどうかを判定する
+ * 色文字列の不透明度を取得する
+ * @param color - CSSの色文字列
+ * @returns 0〜1の不透明度
+ */
+function parseColorAlpha(color: string): number {
+	if (color === "transparent") return 0;
+	const rgba = color.match(/^rgba?\(([^)]+)\)$/);
+	if (rgba) {
+		const parts = rgba[1].split(/[,\s/]+/).filter(Boolean);
+		return parts.length >= 4 ? Number.parseFloat(parts[3]) : 1;
+	}
+	const slash = color.match(/\/\s*([\d.]+)(%?)\s*\)$/);
+	if (slash) {
+		const value = Number.parseFloat(slash[1]);
+		return slash[2] === "%" ? value / 100 : value;
+	}
+	return 1;
+}
+
+/**
+ * 画面上は見えない形で置かれた要素かどうかを判定する
+ * @param element - 対象の要素
+ * @returns sr-only等の不可視配置であれば true
+ */
+function isVisuallyHiddenPlacement(element: HTMLElement): boolean {
+	let current: HTMLElement | null = element;
+	while (current) {
+		if (current.classList.contains("sr-only") || current.classList.contains("visually-hidden")) return true;
+		const clipPath = window.getComputedStyle(current).clipPath;
+		if (/^inset\(\s*(?:50%|100%)/.test(clipPath)) return true;
+		current = current.parentElement;
+	}
+	return false;
+}
+
+/**
+ * 直下以外も含め、実際に見えるテキストを持っているか判定する
+ * @param element - 対象の要素
+ * @returns 見えるテキストがあれば true
+ */
+function hasVisibleText(element: HTMLElement): boolean {
+	const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+	let node = walker.nextNode();
+	while (node) {
+		if (node.textContent?.trim()) {
+			const parent = node.parentElement;
+			if (parent && !isAriaHidden(parent) && !isVisuallyHiddenPlacement(parent)) {
+				const parentStyle = window.getComputedStyle(parent);
+				if (parentStyle.display !== "none" && parentStyle.visibility !== "hidden" && Number.parseFloat(parentStyle.opacity) > 0.01) {
+					return true;
+				}
+			}
+		}
+		node = walker.nextNode();
+	}
+	return false;
+}
+
+/**
+ * 要素自体に見える中身があるか判定する。
+ * 透明な当たり判定だけの要素（空のspan、透明文字、装飾なしの箱）を落とさないための確認。
+ * @param element - 対象の要素
+ * @param style - 要素の計算済みスタイル
+ * @returns 見える中身があれば true
+ */
+function hasVisualPresence(element: HTMLElement, style: CSSStyleDeclaration): boolean {
+	if (["IMG", "INPUT", "SELECT", "TEXTAREA", "VIDEO", "CANVAS"].includes(element.tagName)) return true;
+	if (element.querySelector("img, svg, canvas, video, picture")) return true;
+	if (hasVisualBoxDecoration(style)) return true;
+	// グラデーション文字（color: transparent + background-clip: text）もここで拾う
+	if (style.backgroundImage !== "none") return true;
+	for (const pseudo of ["::before", "::after"] as const) {
+		const content = window.getComputedStyle(element, pseudo).content;
+		if (content && content !== "none" && content !== "normal" && content !== '""' && content !== "''") return true;
+	}
+	return hasVisibleText(element) && parseColorAlpha(style.color) > 0.01;
+}
+
+/**
+ * ビューポートと、overflowで切り取られる祖先を考慮した可視割合を取得する。
+ * 閉じたアコーディオンの中身や画面外へ退避したメニューのように、
+ * 矩形はあっても実際には見えていない要素を除外するために使う。
+ * @param element - 対象の要素
+ * @param rect - 要素の矩形
+ * @param viewport - ビューポートの矩形
+ * @returns 可視部分の幅・高さと、要素全体に対する割合
+ */
+function getVisibleSize(element: HTMLElement, rect: DOMRect, viewport: ViewportRect): { width: number; height: number; ratio: number } {
+	let left = Math.max(rect.left, viewport.left);
+	let top = Math.max(rect.top, viewport.top);
+	let right = Math.min(rect.right, viewport.right);
+	let bottom = Math.min(rect.bottom, viewport.bottom);
+
+	let ancestor = element.parentElement;
+	while (ancestor && ancestor !== document.documentElement) {
+		const ancestorStyle = window.getComputedStyle(ancestor);
+		const clipsX = ["hidden", "clip", "auto", "scroll"].includes(ancestorStyle.overflowX);
+		const clipsY = ["hidden", "clip", "auto", "scroll"].includes(ancestorStyle.overflowY);
+		if (clipsX || clipsY) {
+			const ancestorRect = ancestor.getBoundingClientRect();
+			if (clipsX) {
+				left = Math.max(left, ancestorRect.left);
+				right = Math.min(right, ancestorRect.right);
+			}
+			if (clipsY) {
+				top = Math.max(top, ancestorRect.top);
+				bottom = Math.min(bottom, ancestorRect.bottom);
+			}
+		}
+		ancestor = ancestor.parentElement;
+	}
+
+	const width = Math.max(0, right - left);
+	const height = Math.max(0, bottom - top);
+	const area = rect.width * rect.height;
+	return { width, height, ratio: area > 0 ? (width * height) / area : 0 };
+}
+
+/**
+ * 要素がレンダリング可能（物理化対象）かどうかを判定する。
+ * ページが長くなっても画面内に見えているものだけを対象にする。
+ * 画面外の要素まで物理化すると、床より下から延々と降ってきて画面を埋めるため。
  * @param element - 対象の要素
  * @param viewport - ビューポートの矩形
  * @returns レンダリング可能であれば true
  */
 function isRenderableElement(element: HTMLElement, viewport: ViewportRect): boolean {
 	if (!element.isConnected) return false;
+	if (element.tagName === "DIALOG" || element.tagName === "TEMPLATE") return false;
+	if (element instanceof HTMLInputElement && element.type === "hidden") return false;
 	if (isAriaHidden(element)) return false;
+	if (isVisuallyHiddenPlacement(element)) return false;
 
 	const style = window.getComputedStyle(element);
 	if (style.display === "none") return false;
 	if (style.visibility === "hidden" || style.visibility === "collapse") return false;
-	if (style.opacity === "0") return false;
 	if (style.contentVisibility === "hidden") return false;
 	if (style.pointerEvents === "none") return false;
 
+	// 祖先のopacityは子で打ち消せないため、積で見る
+	let opacity = 1;
+	let current: HTMLElement | null = element;
+	while (current) {
+		const currentStyle = current === element ? style : window.getComputedStyle(current);
+		if (currentStyle.display === "none" || currentStyle.contentVisibility === "hidden") return false;
+		opacity *= Number.parseFloat(currentStyle.opacity);
+		if (opacity <= 0.01) return false;
+		if (current.tagName === "DETAILS" && !(current as HTMLDetailsElement).open && element.tagName !== "SUMMARY") return false;
+		current = current.parentElement;
+	}
+
 	const rect = element.getBoundingClientRect();
 	if (rect.width <= 5 || rect.height <= 5) return false;
-	if (!intersectsViewport(rect, viewport) && ["fixed", "absolute", "sticky"].includes(style.position)) return false;
+	// 画面に収まらない大きさの箱は、積み上がると画面を塞いで操作できなくなる
+	if (rect.width > viewport.right - viewport.left + 4) return false;
+	if (rect.height > (viewport.bottom - viewport.top) * 0.85) return false;
 
-	return true;
+	const visible = getVisibleSize(element, rect, viewport);
+	if (visible.width <= 5 || visible.height <= 5 || visible.ratio < MIN_VISIBLE_RATIO) return false;
+
+	return hasVisualPresence(element, style);
 }
 
 /**
@@ -372,33 +519,50 @@ export function initializePhysicsEngine(selectors: string[] | string = defaultSe
 	// Matter.jsのモジュールエイリアス
 	const { Engine, Runner, World, Bodies, Body, Mouse, MouseConstraint, Composite } = Matter;
 
-	const engine: Matter.Engine = Engine.create();
+	const engine: Matter.Engine = Engine.create({ enableSleeping: true });
 	const world: Matter.World = engine.world;
-	const width: number = window.innerWidth;
-	const height: number = window.innerHeight;
-	const viewport = getViewportRect();
-	addStyle(gravityStyles, "gravity-selection-lock");
+	let width: number = window.innerWidth;
+	let height: number = window.innerHeight;
+
+	// 落ちた要素は画面座標に固定されるため、背後のページがスクロールすると
+	// 見えている内容と物理の位置がずれる。実行中はスクロールを止める。
+	const scrollSnapshot = {
+		htmlOverflow: document.documentElement.style.overflow,
+		bodyOverflow: document.body.style.overflow,
+		overscrollBehavior: document.documentElement.style.overscrollBehavior,
+	};
+	document.documentElement.style.overflow = "hidden";
+	document.body.style.overflow = "hidden";
+	document.documentElement.style.overscrollBehavior = "none";
 
 	// --- ターゲット要素の収集とフィルタリング ---
 
 	const selectorArray: string[] = Array.isArray(selectors) ? selectors : [selectors];
-	const selectorString: string = selectorArray.join(", ");
+	const effectiveSelectors: string[] = selectors === defaultSelectors ? [...selectorArray, ...defaultInteractiveSelectors] : selectorArray;
+	const selectorString: string = effectiveSelectors.join(", ");
 
 	// --- 壁と床 ---
 	const wallThick: number = 200;
-	const ceilingHeight = height * 5;
-	const ceiling: Matter.Body = Bodies.rectangle(width / 2, 0 - ceilingHeight - wallThick / 2, width, wallThick, { isStatic: true });
-	const ground: Matter.Body = Bodies.rectangle(width / 2, height + wallThick / 2, width, wallThick, { isStatic: true });
-	const leftWall: Matter.Body = Bodies.rectangle(0 - wallThick / 2, height / 2, wallThick, height * 5, { isStatic: true });
-	const rightWall: Matter.Body = Bodies.rectangle(width + wallThick / 2, height / 2, wallThick, height * 5, { isStatic: true });
-
-	World.add(world, [ceiling, ground, leftWall, rightWall]);
+	let ceilingHeight = height;
+	let walls: Matter.Body[] = [];
+	const buildWalls = (): void => {
+		walls.forEach((wall) => World.remove(world, wall));
+		ceilingHeight = height;
+		walls = [
+			Bodies.rectangle(width / 2, 0 - ceilingHeight - wallThick / 2, width + wallThick * 2, wallThick, { isStatic: true }),
+			Bodies.rectangle(width / 2, height + wallThick / 2, width + wallThick * 2, wallThick, { isStatic: true }),
+			Bodies.rectangle(0 - wallThick / 2, height / 2, wallThick, height * 3, { isStatic: true }),
+			Bodies.rectangle(width + wallThick / 2, height / 2, wallThick, height * 3, { isStatic: true }),
+		];
+		World.add(world, walls);
+	};
+	buildWalls();
 
 	// --- マウス操作 ---
 	const mouse: Matter.Mouse = Mouse.create(document.body);
 	const mouseConstraint: Matter.MouseConstraint = MouseConstraint.create(engine, {
 		mouse: mouse,
-		constraint: { stiffness: 0.85, render: { visible: false } },
+		constraint: { stiffness: 0.2, damping: 0.1, render: { visible: false } },
 	});
 	World.add(world, mouseConstraint);
 
@@ -423,25 +587,28 @@ export function initializePhysicsEngine(selectors: string[] | string = defaultSe
 			}
 		});
 
-		const filteredElements: HTMLElement[] = rawElements.filter((parent) => {
-			const hasText: boolean = hasDirectTextContent(parent);
-			const hasTargetChild: boolean = rawElements.some((child) => parent !== child && parent.contains(child));
+		// 操作部品の一部だけが見えている場合、その中身だけ落として部品を解体しない。
+		// 部品自体が候補になっていない（見え方が足りない・大きすぎる）なら中身も残す。
+		const rawSet = new Set(rawElements);
+		const wholeElements = rawElements.filter((element) => {
+			const interactiveAncestor = element.parentElement?.closest('a, button, [role="button"], label[for]');
+			return !interactiveAncestor || rawSet.has(interactiveAncestor as HTMLElement);
+		});
 
-			if (isInteractiveElement(parent)) {
-				return true;
-			}
-
-			if (hasText) {
-				return true;
-			}
-			if (hasTargetChild) {
-				return false;
-			}
-			return true;
+		// 親子が両方候補のときの扱い:
+		// - 操作部品（リンク・ボタン・カード全体のボタン）は部品ごと落とす
+		// - 直下に文章がある要素（リンク入りの段落等）は文章ごと落とす
+		// - それ以外の入れ物（li、見出し等）は中身の候補に任せ、入れ物自体は落とさない。
+		//   入れ物の矩形は余白まで含む大きな透明な箱になり、当たり判定が暴れるため。
+		const filteredElements: HTMLElement[] = wholeElements.filter((parent) => {
+			const hasTargetChild: boolean = wholeElements.some((child) => parent !== child && parent.contains(child));
+			if (!hasTargetChild) return true;
+			if (isInteractiveElement(parent)) return true;
+			return hasDirectTextContent(parent);
 		});
 
 		const selectedElements = new Set(filteredElements);
-		return [...filteredElements]
+		const grouped = [...filteredElements]
 			.sort((a, b) => getElementDepth(a) - getElementDepth(b))
 			.filter((element) => {
 				let ancestor = element.parentElement;
@@ -453,6 +620,19 @@ export function initializePhysicsEngine(selectors: string[] | string = defaultSe
 				}
 				return true;
 			});
+
+		if (grouped.length <= MAX_PHYSICS_BOXES) return grouped;
+		// 密集したページでも物理が破綻しないよう、大きいものから上限まで残す
+		const kept = new Set(
+			[...grouped]
+				.sort((a, b) => {
+					const rectA = a.getBoundingClientRect();
+					const rectB = b.getBoundingClientRect();
+					return rectB.width * rectB.height - rectA.width * rectA.height;
+				})
+				.slice(0, MAX_PHYSICS_BOXES),
+		);
+		return grouped.filter((element) => kept.has(element));
 	};
 
 	const syncElementTransform = (box: PhysicsBox): void => {
@@ -486,6 +666,7 @@ export function initializePhysicsEngine(selectors: string[] | string = defaultSe
 		element.style.transition = snapshot.transition;
 		element.style.willChange = snapshot.willChange;
 		element.style.transform = snapshot.transform;
+		element.removeAttribute("data-gravity-active");
 
 		cleanupElement(element);
 		originalStyles.delete(element);
@@ -500,6 +681,7 @@ export function initializePhysicsEngine(selectors: string[] | string = defaultSe
 		}
 
 		World.remove(world, box.body);
+		box.placeholder.remove();
 		boxByElement.delete(element);
 
 		const index = boxes.indexOf(box);
@@ -526,10 +708,40 @@ export function initializePhysicsEngine(selectors: string[] | string = defaultSe
 		const y: number = physicsRect.top + h / 2;
 
 		const body: Matter.Body = Bodies.rectangle(x, y, w, h, {
-			restitution: 0.6,
-			friction: 0.5,
+			restitution: 0.35,
+			friction: 0.6,
+			frictionAir: 0.012,
 			density: 0.001,
+			chamfer: { radius: Math.min(8, w / 4, h / 4) },
 		});
+
+		// 要素をfixedにすると元の場所が空き、下のコンテンツが繰り上がって
+		// 画面内へ入り込んでくる。同じ大きさの不可視の場所取りを置いて防ぐ。
+		const computed = window.getComputedStyle(element);
+		const elementRect = element.getBoundingClientRect();
+		const placeholder = document.createElement(element.tagName === "LI" ? "li" : computed.display === "inline" ? "span" : "div");
+		placeholder.setAttribute("aria-hidden", "true");
+		placeholder.setAttribute("data-gravity-placeholder", "");
+		if (computed.position === "fixed" || computed.position === "absolute") {
+			placeholder.style.display = "none";
+		} else {
+			placeholder.style.display = computed.display === "inline" ? "inline-block" : computed.display;
+			placeholder.style.width = `${elementRect.width}px`;
+			placeholder.style.height = `${elementRect.height}px`;
+			placeholder.style.marginTop = computed.marginTop;
+			placeholder.style.marginRight = computed.marginRight;
+			placeholder.style.marginBottom = computed.marginBottom;
+			placeholder.style.marginLeft = computed.marginLeft;
+			placeholder.style.boxSizing = "border-box";
+			placeholder.style.flexShrink = "0";
+			placeholder.style.alignSelf = computed.alignSelf;
+			placeholder.style.order = computed.order;
+			placeholder.style.gridColumn = computed.gridColumn;
+			placeholder.style.gridRow = computed.gridRow;
+			placeholder.style.visibility = "hidden";
+			placeholder.style.pointerEvents = "none";
+		}
+		element.parentElement?.insertBefore(placeholder, element);
 
 		originalStyles.set(element, {
 			position: element.style.position,
@@ -554,15 +766,19 @@ export function initializePhysicsEngine(selectors: string[] | string = defaultSe
 		element.style.height = `${h}px`;
 		element.style.zIndex = "1000";
 		element.style.boxSizing = "border-box";
-		element.style.touchAction = "manipulation";
+		element.style.touchAction = "none";
 		element.style.transition = "none";
 		element.style.willChange = "transform";
 		element.setAttribute("draggable", "false");
+		// 落ちた要素だけ触れるようにする（gravity.cssで他はpointer-events: none）。
+		// 元の場所に残った透明な入れ物がタップを吸うのを防ぐ。
+		element.setAttribute("data-gravity-active", "");
 
 		attachSmartClick(element);
 
 		const box: PhysicsBox = {
 			element,
+			placeholder,
 			body,
 			w,
 			h,
@@ -584,34 +800,31 @@ export function initializePhysicsEngine(selectors: string[] | string = defaultSe
 		boxByElement.set(element, box);
 	};
 
-	const syncManagedElements = (spawnFromTop: boolean): void => {
-		let nextElements: HTMLElement[] = [];
-		try {
-			nextElements = getTargetElements();
-		} catch (e) {
-			console.error("Failed to refresh gravity targets:", e);
-			return;
-		}
+	// 対象は開始時に画面内に見えていたものだけに固定する。
+	// 後から現れた要素（メニュー、モーダル、アコーディオンの中身等）を
+	// その都度上から降らせるのが、コンテンツ増加で暴れる主因だった。
+	const addInitialBoxes = (elements: HTMLElement[]): void => {
+		elements.forEach((element) => addBox(element, false));
+	};
 
-		const nextSet = new Set(nextElements);
+	const isNowHidden = (element: HTMLElement): boolean => {
+		if (!element.isConnected) return true;
+		if (isAriaHidden(element)) return true;
+		const style = window.getComputedStyle(element);
+		return style.display === "none" || style.visibility === "hidden" || style.visibility === "collapse";
+	};
+
+	const pruneHiddenBoxes = (): void => {
 		Array.from(boxByElement.keys()).forEach((element) => {
-			if (!nextSet.has(element)) {
-				removeBox(element);
-			}
-		});
-
-		nextElements.forEach((element) => {
-			if (!boxByElement.has(element)) {
-				addBox(element, spawnFromTop);
-			}
+			if (isNowHidden(element)) removeBox(element);
 		});
 	};
 
-	const scheduleManagedElementsSync = (): void => {
+	const schedulePrune = (): void => {
 		if (syncFrameId != null) return;
 		syncFrameId = window.requestAnimationFrame(() => {
 			syncFrameId = null;
-			syncManagedElements(true);
+			pruneHiddenBoxes();
 		});
 	};
 
@@ -636,15 +849,46 @@ export function initializePhysicsEngine(selectors: string[] | string = defaultSe
 	};
 
 	try {
-		syncManagedElements(false);
+		// gravity.cssは落ちた要素以外をpointer-events: noneにするため、
+		// 対象の収集（pointer-eventsも見る）が終わってから当てる
+		const initialElements = getTargetElements();
+		addStyle(gravityStyles, "gravity-selection-lock");
+		addInitialBoxes(initialElements);
 	} catch (e) {
 		removeStyle("gravity-selection-lock");
+		document.documentElement.style.overflow = scrollSnapshot.htmlOverflow;
+		document.body.style.overflow = scrollSnapshot.bodyOverflow;
+		document.documentElement.style.overscrollBehavior = scrollSnapshot.overscrollBehavior;
 		console.error("Invalid CSS selector provided:", e);
 		return;
 	}
 
-	mutationObserver = new MutationObserver(() => {
-		scheduleManagedElementsSync();
+	let overlayCheckTimer: number | null = null;
+	mutationObserver = new MutationObserver((mutations) => {
+		// モーダルやメニューのような覆いが開いたら、重力を止めてそちらを操作できるようにする。
+		// 落ちた要素以外は触れない状態のため、覆いの中身が触れないまま残ると詰む。
+		for (const mutation of mutations) {
+			const target = mutation.target;
+			if (!(target instanceof HTMLElement)) continue;
+			if (target instanceof HTMLDialogElement && target.open) {
+				stopPhysicsEngine();
+				return;
+			}
+			if (mutation.attributeName === "aria-hidden" && target.getAttribute("aria-hidden") !== "true") {
+				// スライドインするメニューは開いた直後はまだ画面外にあるため、遷移後に再確認する
+				if (overlayCheckTimer != null) window.clearTimeout(overlayCheckTimer);
+				overlayCheckTimer = window.setTimeout(() => {
+					overlayCheckTimer = null;
+					if (target.getAttribute("aria-hidden") === "true") return;
+					const style = window.getComputedStyle(target);
+					const rect = target.getBoundingClientRect();
+					if (style.position === "fixed" && rect.width > 0 && rect.height > 0 && intersectsViewport(rect, getViewportRect())) {
+						stopPhysicsEngine();
+					}
+				}, 400);
+			}
+		}
+		schedulePrune();
 	});
 	mutationObserver.observe(document.body, {
 		childList: true,
@@ -652,6 +896,31 @@ export function initializePhysicsEngine(selectors: string[] | string = defaultSe
 		attributes: true,
 		attributeFilter: ["class", "hidden", "open", "aria-hidden", "inert"],
 	});
+
+	// 画面回転やリサイズで壁が古い寸法のまま残ると、要素が画面外へ抜けたり
+	// 見えない壁にぶつかったりするため、壁を作り直して箱を画面内へ戻す。
+	let resizeFrameId: number | null = null;
+	const handleResize = (): void => {
+		if (resizeFrameId != null) return;
+		resizeFrameId = window.requestAnimationFrame(() => {
+			resizeFrameId = null;
+			width = window.innerWidth;
+			height = window.innerHeight;
+			buildWalls();
+			boxes.forEach((box) => {
+				const x = Math.min(Math.max(box.body.position.x, box.w / 2), Math.max(box.w / 2, width - box.w / 2));
+				const y = Math.min(box.body.position.y, height - box.h / 2);
+				if (x !== box.body.position.x || y !== box.body.position.y) {
+					Body.setPosition(box.body, { x, y });
+					Body.setVelocity(box.body, { x: 0, y: 0 });
+				}
+				box.spawnX = getSpawnX(box.spawnX, box.w);
+				syncElementTransform(box);
+			});
+		});
+	};
+	window.addEventListener("resize", handleResize);
+	window.addEventListener("orientationchange", handleResize);
 
 	// --- ループ処理 ---
 	const runner: Matter.Runner = Runner.create();
@@ -664,6 +933,16 @@ export function initializePhysicsEngine(selectors: string[] | string = defaultSe
 			if (!box.element.isConnected || !document.contains(box.element)) {
 				removeBox(box.element);
 				return;
+			}
+
+			// 重なり合った箱の反発で速度が跳ね上がると画面外まで吹き飛ぶため上限を付ける
+			const speed = box.body.speed;
+			if (speed > 28) {
+				const scale = 28 / speed;
+				Body.setVelocity(box.body, { x: box.body.velocity.x * scale, y: box.body.velocity.y * scale });
+			}
+			if (Math.abs(box.body.angularVelocity) > 0.35) {
+				Body.setAngularVelocity(box.body, Math.sign(box.body.angularVelocity) * 0.35);
 			}
 
 			if (isOutsideActiveBounds(box)) {
@@ -693,6 +972,16 @@ export function initializePhysicsEngine(selectors: string[] | string = defaultSe
 			frameId = null;
 		}
 
+		if (resizeFrameId != null) {
+			cancelAnimationFrame(resizeFrameId);
+			resizeFrameId = null;
+		}
+		if (overlayCheckTimer != null) {
+			window.clearTimeout(overlayCheckTimer);
+			overlayCheckTimer = null;
+		}
+		window.removeEventListener("resize", handleResize);
+		window.removeEventListener("orientationchange", handleResize);
 		mutationObserver?.disconnect();
 		mutationObserver = null;
 		Runner.stop(runner);
@@ -701,6 +990,9 @@ export function initializePhysicsEngine(selectors: string[] | string = defaultSe
 		Composite.clear(world, false);
 		Engine.clear(engine);
 		removeStyle("gravity-selection-lock");
+		document.documentElement.style.overflow = scrollSnapshot.htmlOverflow;
+		document.body.style.overflow = scrollSnapshot.bodyOverflow;
+		document.documentElement.style.overscrollBehavior = scrollSnapshot.overscrollBehavior;
 
 		activeCleanup = null;
 	};
