@@ -197,6 +197,8 @@ class BugHunt {
 	private showVictory() {
 		const finalBugCount = this.buggyElements.filter((b) => b.isBuggy).length;
 		this.stop();
+		// stop() がスタイルを消すので、勝利オーバーレイ用に入れ直す
+		addStyle(bugHuntStyles, "bug-hunt-style");
 
 		// "System Cleaned" ターミナルオーバーレイを作成
 		const overlay = document.createElement("div");

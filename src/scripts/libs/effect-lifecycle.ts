@@ -22,12 +22,12 @@ export function createEffectLifecycle(): EffectLifecycle {
 		},
 		stop() {
 			for (const fn of stopCallbacks) {
-				fn();
+				try { fn(); } catch (e) { console.error(e); }
 			}
 		},
 		update() {
 			for (const fn of updateCallbacks) {
-				fn();
+				try { fn(); } catch (e) { console.error(e); }
 			}
 		},
 	};

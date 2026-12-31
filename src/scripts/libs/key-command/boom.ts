@@ -49,14 +49,18 @@ export function domOnBomb(e: PointerEvent) {
 	if (getComputedStyle(el).opacity === "0") return; // 透過除外
 
 	const rect = el.getBoundingClientRect();
-	const origOpacity = getComputedStyle(el).opacity;
+	const origOpacity = el.style.opacity;
 
 	// 元要素を透明化
 	el.style.opacity = "0";
 
 	// クローン作成
 	const clone = el.cloneNode(true) as HTMLElement;
-	clone.className += " bomb-clone";
+	clone.classList.add("bomb-clone");
+	clone.removeAttribute("id");
+	clone.querySelectorAll("[id]").forEach((n) => n.removeAttribute("id"));
+	clone.setAttribute("aria-hidden", "true");
+	(clone as HTMLElement & { inert?: boolean }).inert = true;
 	copyComputedStyle(el, clone);
 
 	clone.style.left = rect.left + "px";

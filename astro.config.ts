@@ -157,7 +157,7 @@ export default defineConfig({
 				],
 			},
 			workbox: {
-				globPatterns: ["**/*.{ico,css,js,png,jpg,webp,svg,ttf,svg,woff,woff2}"],
+				globPatterns: ["**/*.{html,ico,css,js,png,jpg,webp,svg,ttf,woff,woff2}"],
 				globIgnores: ["**/hyWenHei.ttf"],
 				maximumFileSizeToCacheInBytes: 2 * 1024 * 1024,
 				runtimeCaching: [

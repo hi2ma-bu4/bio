@@ -10,8 +10,18 @@ let lockTheme: themeType | null = null;
  * ローカルストレージからテーマ設定を取得する
  * @returns 設定されているテーマ、またはnull
  */
+let memoryTheme: themeType | null = null;
+/**
+ * テーマ設定を安全に取得する
+ * @returns 設定されているテーマ、またはnull
+ */
 export function safeGet(): themeType | null {
-	return typeof localStorage !== "undefined" ? (localStorage.getItem(STORAGE_KEY) as themeType | null) : null;
+	try {
+		const v = typeof localStorage !== "undefined" ? localStorage.getItem(STORAGE_KEY) : null;
+		return v === "light" || v === "dark" || v === "auto" ? v : memoryTheme;
+	} catch {
+		return memoryTheme;
+	}
 }
 
 /**
@@ -19,7 +29,10 @@ export function safeGet(): themeType | null {
  * @param v - 設定するテーマ
  */
 export function safeSet(v: themeType) {
-	if (typeof localStorage !== "undefined") localStorage.setItem(STORAGE_KEY, v);
+	memoryTheme = v;
+	try {
+		if (typeof localStorage !== "undefined") localStorage.setItem(STORAGE_KEY, v);
+	} catch { /* 保存できない環境ではメモリ上の値を使う */ }
 }
 
 /**
@@ -124,16 +137,15 @@ export function getNextTheme(current: themeType | null) {
  * @param doc - 対象のドキュメント
  */
 export function themeChangeLock(flag: boolean, mode: themeType | null = null, doc?: Document) {
-	const transition = !doc; // 現在のドキュメントの場合のみトランジションを適用（手動/エフェクトによる変更）
+	const transition = !doc;
+	isThemeLock = flag;
 	if (flag) {
-		if (mode) {
-			lockTheme = mode;
-			applyTheme(lockTheme, doc, transition);
-		} else applyTheme(safeGet() ?? "auto", doc, transition);
+		if (mode) lockTheme = mode;
+		applyTheme(lockTheme ?? safeGet() ?? "auto", doc, transition);
 	} else {
 		lockTheme = null;
+		if (doc) applyTheme(safeGet() ?? "auto", doc, false);
 	}
-	isThemeLock = flag;
 }
 
 document.addEventListener("astro:before-swap", (event) => {
