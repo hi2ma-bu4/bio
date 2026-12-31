@@ -1,3 +1,4 @@
+import { themeChangeLock, updateAllToggleButtonsUI, updateTheme } from "../theme-utils";
 import { addStyle, removeStyle } from "../ui-utils";
 import countdownStyles from "./new-year-countdown.css?inline";
 
@@ -13,7 +14,7 @@ const PRELOAD_MS = 90_000;
 /** 確認用パラメータで指定できる最大秒数 */
 const DEMO_MAX_SECONDS = 3_600;
 
-type Phase = "idle" | "counting" | "greeting" | "done" | "dismissed";
+type Phase = "idle" | "counting" | "greeting" | "confetti" | "done" | "dismissed";
 
 interface UnitRefs {
 	root: HTMLElement;
@@ -34,7 +35,7 @@ interface OverlayRefs {
 	greetingYear: HTMLElement;
 }
 
-interface FireworksContainer {
+interface BgContainer {
 	destroy: () => void;
 }
 
@@ -43,16 +44,28 @@ interface FireworksContainer {
 // カウントダウンに戻る、といった事故を防ぐための保持でもある。
 let phase: Phase = "idle";
 let targetMs: number | null = null;
+/**
+ * 祝う年の年数。targetMs の年とは別に保持する。
+ * 確認用パラメータでは年明け時刻が「数秒後」にずれるため、
+ * targetMs から年を取ると前年の年表記になってしまう。
+ */
+let celebrationYear: number | null = null;
 let greetingEndsMs = 0;
 let fireworksEndsMs = 0;
+/** 紙吹雪を終える時刻（1月8日0時） */
+let confettiEndsMs = 0;
 
 let refs: OverlayRefs | null = null;
 let tickTimer: number | null = null;
 let expiryTimer: number | null = null;
 let leaveTimer: number | null = null;
-let fireworksContainer: FireworksContainer | null = null;
+/** #bg-canvas を使っているのは常にこちら1つだけ（花火と紙吹雪で取り合わない） */
+let bgContainer: BgContainer | null = null;
+let bgKind: "fireworks" | "confetti" | null = null;
 /** 花火プリセットの登録まで済ませた Promise（表示はまだしない） */
 let fireworksReady: Promise<boolean> | null = null;
+/** 紙吹雪プリセットの登録まで済ませた Promise（表示はまだしない） */
+let confettiReady: Promise<boolean> | null = null;
 /** stop / dismiss のたびに進め、非同期処理の結果が後から蘇るのを防ぐ */
 let generation = 0;
 let lastAriaBucket = -1;
@@ -67,22 +80,27 @@ function prefersReducedMotion(): boolean {
 }
 
 /**
- * 年明け時刻を決める
- * 大晦日は翌1月1日0時、元日は当日0時（＝既に年明けとして挨拶から始める）。
- * それ以外の日に強制表示された場合は次の年明けまで数える。
- * ?newyear-countdown=<秒> があれば確認用にその秒数後を年明けとして扱う。
+ * 年明け時刻と祝う年を決める
+ * 大晦日は翌1月1日0時・翌年、元日は当日0時（＝既に年明けとして挨拶から
+ * 始める）・当年。それ以外の日に強制表示された場合は次の年明けまで数える。
+ * ?newyear-countdown=<秒> は確認用にその秒数後を年明けとして扱うが、
+ * 祝う年は次の年明けの年（＝翌年）であり、数秒後の日付の年ではない。
  * @param now - 現在時刻
- * @returns 年明け時刻（ミリ秒）
+ * @returns 年明け時刻（ミリ秒）と祝う年
  */
-function resolveTargetMs(now: Date): number {
+function resolveTarget(now: Date): { targetMs: number; year: number } {
 	const demo = Number(new URLSearchParams(location.search).get("newyear-countdown"));
 	if (Number.isFinite(demo) && demo > 0) {
-		return now.getTime() + Math.min(demo, DEMO_MAX_SECONDS) * 1000;
+		return {
+			targetMs: now.getTime() + Math.min(demo, DEMO_MAX_SECONDS) * 1000,
+			year: now.getFullYear() + 1,
+		};
 	}
 	if (now.getMonth() === 0 && now.getDate() === 1) {
-		return now.getTime();
+		return { targetMs: now.getTime(), year: now.getFullYear() };
 	}
-	return new Date(now.getFullYear() + 1, 0, 1, 0, 0, 0, 0).getTime();
+	const year = now.getFullYear() + 1;
+	return { targetMs: new Date(year, 0, 1, 0, 0, 0, 0).getTime(), year };
 }
 
 /**
@@ -177,7 +195,7 @@ function pad(n: number): string {
  * @param remainingMs - 年明けまでの残りミリ秒
  */
 function renderCounting(remainingMs: number): void {
-	if (!refs || targetMs === null) return;
+	if (!refs || targetMs === null || celebrationYear === null) return;
 
 	const totalSeconds = Math.ceil(remainingMs / 1000);
 	const days = Math.floor(totalSeconds / 86_400);
@@ -185,7 +203,7 @@ function renderCounting(remainingMs: number): void {
 	const minutes = Math.floor((totalSeconds % 3_600) / 60);
 	const seconds = totalSeconds % 60;
 
-	setText(refs.label, `${new Date(targetMs).getFullYear()}年まで`);
+	setText(refs.label, `${celebrationYear}年まで`);
 	refs.units.days.root.hidden = days === 0;
 	setText(refs.units.days.value, String(days));
 	setText(refs.units.hours.value, pad(hours));
@@ -218,14 +236,14 @@ function renderCounting(remainingMs: number): void {
  * 挨拶表示に切り替える
  */
 function renderGreeting(): void {
-	if (!refs || targetMs === null) return;
+	if (!refs || targetMs === null || celebrationYear === null) return;
 	refs.root.classList.remove("is-final-minute");
 	refs.root.classList.add("is-greeting");
 	refs.root.setAttribute("role", "status");
 	refs.root.removeAttribute("aria-live");
 	refs.root.removeAttribute("aria-label");
 	setText(refs.label, "HAPPY NEW YEAR");
-	setText(refs.greetingYear, `${new Date(targetMs).getFullYear()}年`);
+	setText(refs.greetingYear, `${celebrationYear}年`);
 	refs.greeting.hidden = false;
 	refs.unitsRoot.hidden = true;
 }
@@ -245,37 +263,75 @@ function preloadFireworks(): void {
 }
 
 /**
- * 花火を実際に上げる
- * @param gen - 開始時点の世代。途中で stop / dismiss されていたら上げない
+ * 紙吹雪プリセットを先読みして登録だけ済ませる（表示はまだしない）
+ * 花火の最中に済ませておき、花火終了と同時に切り替えられるようにする。
+ * theme-gold のCSS注入もここで済むが、クラスを付けるまでは見た目は変わらない。
  */
-async function showFireworks(gen: number): Promise<void> {
-	preloadFireworks();
-	if (!fireworksReady) return;
-	const ready = await fireworksReady;
-	if (!ready || gen !== generation || phase !== "greeting") return;
-	if (!document.getElementById("bg-canvas")) return;
-
-	const { tsParticles } = await import("@tsparticles/engine");
-	const container = (await tsParticles.load({
-		id: "bg-canvas",
-		options: { preset: "fireworks" },
-	})) as FireworksContainer | undefined;
-
-	if (!container) return;
-	if (gen !== generation || phase !== "greeting") {
-		container.destroy();
-		return;
-	}
-	fireworksContainer = container;
-	scheduleExpiry();
+function preloadConfetti(): void {
+	if (confettiReady || prefersReducedMotion()) return;
+	confettiReady = (async (): Promise<boolean> => {
+		const { tsParticles } = await import("@tsparticles/engine");
+		const { loadNewYearPreset } = await import("../tsparticles/new-year");
+		await loadNewYearPreset(tsParticles);
+		return true;
+	})().catch(() => false);
 }
 
 /**
- * 花火を破棄する
+ * 背景パーティクルを破棄する
+ * #bg-canvas の所有者は常に1つだけにし、花火と紙吹雪を重ねない
  */
-function destroyFireworks(): void {
-	fireworksContainer?.destroy();
-	fireworksContainer = null;
+function destroyBg(): void {
+	bgContainer?.destroy();
+	bgContainer = null;
+	bgKind = null;
+}
+
+/**
+ * 背景パーティクルを指定のプリセットで表示する
+ * 既に同じものが表示中なら何もせず、別のものが表示中なら先に破棄してから
+ * 読み込むため、花火と紙吹雪が同じ #bg-canvas で競合することはない。
+ * @param kind - 表示する種類
+ * @param gen - 開始時点の世代。途中で stop / dismiss されていたら表示しない
+ */
+async function showBg(kind: "fireworks" | "confetti", gen: number): Promise<void> {
+	if (bgKind === kind && bgContainer) return;
+	if (kind === "fireworks") preloadFireworks();
+	else preloadConfetti();
+	const readyPromise = kind === "fireworks" ? fireworksReady : confettiReady;
+	if (!readyPromise) return;
+	const ready = await readyPromise;
+	const expectedPhase = kind === "fireworks" ? "greeting" : "confetti";
+	if (!ready || gen !== generation || phase !== expectedPhase) return;
+	if (!document.getElementById("bg-canvas")) return;
+	if (bgKind === kind && bgContainer) return;
+
+	if (kind === "confetti") {
+		// ページ遷移で head が差し替わると theme-gold の style が消えるため、
+		// 表示のたびに注入し直す（クラスを付けるまでは見た目は変わらない）
+		const { tsParticles } = await import("@tsparticles/engine");
+		const { loadNewYearPreset } = await import("../tsparticles/new-year");
+		await loadNewYearPreset(tsParticles, false);
+		if (gen !== generation || phase !== expectedPhase) return;
+		if (bgKind === kind && bgContainer) return;
+	}
+
+	// 切り替えは必ず破棄してから。重ねて load しない
+	destroyBg();
+	const { tsParticles } = await import("@tsparticles/engine");
+	const container = (await tsParticles.load({
+		id: "bg-canvas",
+		options: { preset: kind === "fireworks" ? "fireworks" : "new-year" },
+	})) as BgContainer | undefined;
+
+	if (!container) return;
+	if (gen !== generation || phase !== expectedPhase) {
+		container.destroy();
+		return;
+	}
+	bgContainer = container;
+	bgKind = kind;
+	scheduleExpiry();
 }
 
 /**
@@ -300,23 +356,68 @@ function detach(): void {
 	refs = null;
 	leaving = false;
 	removeStyle(STYLE_ID);
-	destroyFireworks();
+	destroyBg();
 }
 
 /**
- * 挨拶・花火の期限が来たら片付ける予約を入れる
+ * 花火が終わった後の新年表示へ移る
+ * 自動リロードは無いため、0時を跨いだページでもここで紙吹雪＋theme-gold
+ * へ切り替える。花火を破棄してから紙吹雪を読み込むので競合しない。
+ * 大晦日用に固定していた dark もここで解除し、通常のテーマ設定へ戻す。
+ */
+function enterConfetti(): void {
+	if (phase !== "greeting" && phase !== "confetti") return;
+	phase = "confetti";
+	destroyBg();
+	themeChangeLock(false);
+	updateTheme();
+	updateAllToggleButtonsUI();
+	document.body.classList.add("theme-gold");
+	if (prefersReducedMotion()) {
+		// 動きを減らす設定では紙吹雪も出さず、テーマ色だけ新年にする。
+		// theme-gold のCSSはプリセット側にあるため、注入だけ行う
+		void (async (): Promise<void> => {
+			const { tsParticles } = await import("@tsparticles/engine");
+			const { loadNewYearPreset } = await import("../tsparticles/new-year");
+			await loadNewYearPreset(tsParticles, false);
+		})().catch(() => undefined);
+		scheduleExpiry();
+		return;
+	}
+	void showBg("confetti", generation);
+	scheduleExpiry();
+}
+
+/**
+ * 紙吹雪期間が終わったときの片付け
+ */
+function finishConfetti(): void {
+	phase = "done";
+	document.body.classList.remove("theme-gold");
+	detach();
+}
+
+/**
+ * 挨拶・花火・紙吹雪の期限が来たら片付ける／切り替える予約を入れる
  */
 function scheduleExpiry(): void {
 	if (expiryTimer !== null) window.clearTimeout(expiryTimer);
 	const candidates: number[] = [];
 	if (phase === "greeting" && refs && !leaving) candidates.push(greetingEndsMs);
-	if (fireworksContainer) candidates.push(fireworksEndsMs);
+	if (phase === "greeting") candidates.push(fireworksEndsMs);
+	if (phase === "confetti") candidates.push(confettiEndsMs);
 	if (candidates.length === 0) return;
 
 	expiryTimer = window.setTimeout(
 		() => {
 			const now = Date.now();
-			if (refs && now >= greetingEndsMs) {
+			if (phase === "confetti") {
+				if (now >= confettiEndsMs) finishConfetti();
+				else scheduleExpiry();
+				return;
+			}
+			if (phase !== "greeting") return;
+			if (refs && now >= greetingEndsMs && !leaving) {
 				// 挨拶だけフェードアウトさせ、花火は期限まで残す
 				const leavingRefs = refs;
 				leaving = true;
@@ -328,18 +429,13 @@ function scheduleExpiry(): void {
 							refs = null;
 							removeStyle(STYLE_ID);
 						}
-						scheduleExpiry();
 					},
 					prefersReducedMotion() ? 0 : 600,
 				);
 			}
-			if (fireworksContainer && now >= fireworksEndsMs) {
-				destroyFireworks();
-			}
-			if (!refs && !fireworksContainer) {
-				phase = "done";
-				clearTimers();
-				document.removeEventListener("visibilitychange", onVisibilityChange);
+			if (now >= fireworksEndsMs) {
+				// 花火終了＝新年表示への切り替え。ここで所有権を移す
+				enterConfetti();
 				return;
 			}
 			scheduleExpiry();
@@ -352,12 +448,24 @@ function scheduleExpiry(): void {
  * 年明けの瞬間の処理
  */
 function celebrate(): void {
-	if (phase !== "counting" || targetMs === null) return;
+	if (phase !== "counting" || targetMs === null || celebrationYear === null) return;
 	const now = Date.now();
-	// タブが裏にあって年明けを大きく過ぎていたら、挨拶も花火も出さずに終える
+	confettiEndsMs = new Date(celebrationYear, 0, 8, 0, 0, 0, 0).getTime();
+	// タブが裏にあって花火の時間を過ぎていたら、挨拶・花火は飛ばして
+	// そのまま新年表示（紙吹雪）へ移る。紙吹雪期間も過ぎていれば終える
 	if (now - targetMs > FIREWORKS_MS) {
-		phase = "done";
-		detach();
+		if (now >= confettiEndsMs) {
+			phase = "done";
+			detach();
+			return;
+		}
+		phase = "greeting";
+		greetingEndsMs = now;
+		fireworksEndsMs = now;
+		refs?.root.remove();
+		refs = null;
+		removeStyle(STYLE_ID);
+		enterConfetti();
 		return;
 	}
 	phase = "greeting";
@@ -366,7 +474,9 @@ function celebrate(): void {
 	if (tickTimer !== null) window.clearTimeout(tickTimer);
 	tickTimer = null;
 	renderGreeting();
-	void showFireworks(generation);
+	// 花火の間に紙吹雪も先読みし、終了と同時に切り替えられるようにする
+	preloadConfetti();
+	void showBg("fireworks", generation);
 	scheduleExpiry();
 }
 
@@ -395,7 +505,7 @@ function onVisibilityChange(): void {
 	if (phase === "counting") {
 		if (tickTimer !== null) window.clearTimeout(tickTimer);
 		tick();
-	} else if (phase === "greeting") {
+	} else if (phase === "greeting" || phase === "confetti") {
 		scheduleExpiry();
 	}
 }
@@ -406,26 +516,41 @@ function onVisibilityChange(): void {
 function dismiss(): void {
 	phase = "dismissed";
 	generation++;
+	document.body.classList.remove("theme-gold");
 	detach();
 }
 
 /**
  * 大晦日の年越しカウントダウンを開始する
- * 0時を跨いだら挨拶表示＋花火に切り替わり、期限が来たら自動で片付く。
+ * 0時を跨いだら挨拶表示＋花火に切り替わり、花火が終わったら自動
+ * リロードなしで紙吹雪＋theme-gold の新年表示へ移る。
  * ページ遷移で stop → start と呼ばれた場合は状態を引き継いで再開する。
  */
 export function startNewYearCountdown(): void {
 	if (phase === "done" || phase === "dismissed") return;
-	if (refs && document.body.contains(refs.root)) return;
 
-	if (targetMs === null) {
-		targetMs = resolveTargetMs(new Date());
+	if (targetMs === null || celebrationYear === null) {
+		const resolved = resolveTarget(new Date());
+		targetMs = resolved.targetMs;
+		celebrationYear = resolved.year;
 		phase = "counting";
 	}
-	if (phase === "greeting" && Date.now() >= greetingEndsMs && Date.now() >= fireworksEndsMs) {
-		phase = "done";
+
+	// 紙吹雪フェーズでの再開（ページ遷移後）はオーバーレイを作らず、
+	// テーマと紙吹雪だけを新しいページへ付け直す
+	if (phase === "confetti") {
+		if (Date.now() >= confettiEndsMs) {
+			finishConfetti();
+			return;
+		}
+		document.body.classList.add("theme-gold");
+		document.addEventListener("visibilitychange", onVisibilityChange);
+		if (!prefersReducedMotion()) void showBg("confetti", generation);
+		scheduleExpiry();
 		return;
 	}
+
+	if (refs && document.body.contains(refs.root)) return;
 
 	leaving = false;
 	addStyle(countdownStyles, STYLE_ID);
@@ -435,10 +560,17 @@ export function startNewYearCountdown(): void {
 	lastAriaBucket = -1;
 
 	if (phase === "greeting") {
-		renderGreeting();
-		if (Date.now() < fireworksEndsMs) {
-			void showFireworks(generation);
+		if (Date.now() >= fireworksEndsMs) {
+			// 遷移中に花火の期限を過ぎていたら、そのまま新年表示へ
+			refs.root.remove();
+			refs = null;
+			removeStyle(STYLE_ID);
+			enterConfetti();
+			return;
 		}
+		renderGreeting();
+		void showBg("fireworks", generation);
+		preloadConfetti();
 		scheduleExpiry();
 		return;
 	}
@@ -449,7 +581,7 @@ export function startNewYearCountdown(): void {
 
 /**
  * 年越しカウントダウンを停止する
- * 表示物と花火は破棄するが、状態は保持して再開できるようにする
+ * 表示物と背景パーティクルは破棄するが、状態は保持して再開できるようにする
  */
 export function stopNewYearCountdown(): void {
 	generation++;
