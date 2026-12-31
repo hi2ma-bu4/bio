@@ -264,7 +264,8 @@
 .new-year-countdown.is-final-10 .new-year-countdown__value {
 	color: #ffd75e;
 	text-shadow:
-		0 0 16px rgba(245, 197, 66, 0.45);
+		0 0 22px rgba(245, 197, 66, 0.75),
+		0 0 44px rgba(245, 197, 66, 0.35);
 }
 
 .new-year-countdown.is-final-10 .new-year-countdown__label {
@@ -277,8 +278,8 @@
 		border-color: rgba(255, 215, 94, 1);
 		box-shadow:
 			inset 0 0 0 3px rgba(10, 12, 24, 0.88),
-			inset 0 0 0 4px rgba(255, 215, 94, 0.65),
-			0 0 28px rgba(245, 197, 66, 0.32),
+			inset 0 0 0 4px rgba(255, 215, 94, 0.9),
+			0 0 44px rgba(245, 197, 66, 0.65),
 			0 12px 32px rgba(0, 0, 0, 0.45);
 	}
 	100% {
@@ -286,7 +287,7 @@
 		box-shadow:
 			inset 0 0 0 3px rgba(10, 12, 24, 0.88),
 			inset 0 0 0 4px rgba(245, 197, 66, 0.55),
-			0 0 18px rgba(245, 197, 66, 0.2),
+			0 0 24px rgba(245, 197, 66, 0.35),
 			0 12px 32px rgba(0, 0, 0, 0.45);
 	}
 }
@@ -378,4 +379,65 @@
 		box-shadow: none;
 	}
 
+}
+
+/* --- ページ本体の演出（day-effect注入時のみ存在する） --- */
+/* 年越しが近づくほど、ページ全体に金色の光と縁の発光が満ちていく。
+   変化は1秒単位でゆっくり進むだけで、点滅はしない。
+   最後の10秒の脈動はカウントダウン枠だけに留め、ページ全体は光らせ続けない。
+   カウントダウン枠（z-index: 35）より下、本文より上に薄く重ねるだけで、
+   操作は一切邪魔しない */
+body.is-new-year-counting::before,
+body.is-new-year-celebrated::before {
+	content: "";
+	position: fixed;
+	inset: 0;
+	z-index: 30;
+	pointer-events: none;
+	background:
+		radial-gradient(ellipse at 50% 115%, rgba(245, 197, 66, 0.55), rgba(245, 197, 66, 0) 62%),
+		radial-gradient(ellipse at center, rgba(185, 28, 28, 0) 55%, rgba(120, 53, 15, 0.5) 100%);
+	opacity: calc(var(--new-year-page-progress, 0) * 0.85);
+	transition: opacity 1s linear;
+}
+
+/* 下端から金色の光がせり上がってくる層 */
+body.is-new-year-counting::after {
+	content: "";
+	position: fixed;
+	left: 0;
+	right: 0;
+	bottom: 0;
+	z-index: 30;
+	pointer-events: none;
+	height: calc(var(--new-year-page-progress, 0) * 22vh);
+	background: linear-gradient(0deg, rgba(245, 197, 66, 0.28), rgba(245, 197, 66, 0));
+	transition: height 1s linear;
+}
+
+/* 最後の1分は光を強める（点滅ではなく、ゆっくり満ちたままにする） */
+body.is-new-year-final-minute::before {
+	opacity: calc(0.55 + var(--new-year-page-progress, 0) * 0.45);
+}
+
+/* 年明け後は閃光させず、満ちた光を静かに弱めて挨拶・花火の背景に留める */
+body.is-new-year-celebrated::before {
+	opacity: 0.35;
+	transition: opacity 2.8s ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	body.is-new-year-counting::before,
+	body.is-new-year-counting::after,
+	body.is-new-year-celebrated::before {
+		transition: none;
+	}
+}
+
+@media (forced-colors: active) {
+	body.is-new-year-counting::before,
+	body.is-new-year-counting::after,
+	body.is-new-year-celebrated::before {
+		display: none;
+	}
 }
