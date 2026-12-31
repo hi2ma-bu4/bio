@@ -37,3 +37,21 @@ html[data-gravity-menu-open] label[for="mobile-menu-toggle"] {
 html[data-gravity-menu-open] #mobile-nav {
 	z-index: 1002 !important;
 }
+
+/*
+ * モーダルが開いている間は、モーダルの中だけ触れるようにし、
+ * 落ちた要素は背後で触れないようにする。
+ * 物理はその間止まっているため、閉じればそのまま再開する。
+ * dialogは最前面レイヤーに出るのでz-indexの調整は要らない。
+ */
+html[data-gravity-modal-open] dialog[open],
+html[data-gravity-modal-open] dialog[open] * {
+	pointer-events: auto !important;
+	user-select: auto !important;
+	-webkit-user-select: auto !important;
+}
+
+html[data-gravity-modal-open] body [data-gravity-active],
+html[data-gravity-modal-open] body [data-gravity-active] * {
+	pointer-events: none !important;
+}
