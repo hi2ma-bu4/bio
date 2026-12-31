@@ -330,39 +330,6 @@ function pad(n: number): string {
 
 
 /**
- * ページ本体側の演出を更新する
- * 下部のカウントダウンだけでなく、ページ全体が年越しへ向けて
- * 金色の光に包まれていく。進行度は大晦日の1日で 0→1 になり、
- * 最後の1分・10秒では段階を上げて発光を秒境界へ同期させる。
- * @param remainingMs - 年明けまでの残りミリ秒
- */
-function updatePageEffect(remainingMs: number): void {
-	const body = document.body;
-	body.classList.add("is-new-year-counting");
-	body.classList.remove("is-new-year-celebrated");
-	body.classList.toggle("is-new-year-final-minute", remainingMs <= 60_000);
-	body.classList.toggle("is-new-year-final-10", remainingMs <= 10_000);
-	const progress = Math.min(1, Math.max(0, 1 - remainingMs / 86_400_000));
-	// 後半ほど変化が目立つよう二乗する（朝はほぼ無変化、夜に寄っていく）
-	body.style.setProperty("--new-year-page-progress", String(progress * progress));
-}
-
-/**
- * ページ本体側の演出を全て取り除く
- */
-function clearPageEffect(): void {
-	const body = document.body;
-	body.classList.remove(
-		"is-new-year-counting",
-		"is-new-year-final-minute",
-		"is-new-year-final-10",
-		"is-new-year-celebrated",
-	);
-	body.style.removeProperty("--new-year-page-progress");
-	body.style.removeProperty("--new-year-pulse-delay");
-}
-
-/**
  * カウントダウン表示を更新する
  * @param remainingMs - 年明けまでの残りミリ秒
  */
@@ -375,7 +342,6 @@ function renderCounting(remainingMs: number): void {
 	const minutes = Math.floor((totalSeconds % 3_600) / 60);
 	const seconds = totalSeconds % 60;
 
-	updatePageEffect(remainingMs);
 	setText(refs.label, `${celebrationYear}年まで`);
 	refs.units.days.root.hidden = days === 0;
 	setUnit(refs.units.days, String(days));
@@ -393,8 +359,7 @@ function renderCounting(remainingMs: number): void {
 		const phaseMs = (10_000 - remainingMs) % 1000;
 		refs.root.classList.remove("is-final-10");
 		refs.root.style.setProperty("--new-year-pulse-delay", `${-phaseMs}ms`);
-		document.body.style.setProperty("--new-year-pulse-delay", `${-phaseMs}ms`);
-		void refs.root.offsetWidth;
+			void refs.root.offsetWidth;
 		refs.root.classList.add("is-final-10");
 	}
 	// 最後の1分は金色の進捗バーが満ちていく
@@ -461,8 +426,6 @@ function stopMorse(): void {
  */
 function renderGreeting(animateYear = false): void {
 	if (!refs || targetMs === null || celebrationYear === null) return;
-	document.body.classList.remove("is-new-year-counting", "is-new-year-final-minute", "is-new-year-final-10");
-	document.body.classList.add("is-new-year-celebrated");
 	refs.root.classList.remove("is-final-minute", "is-final-10");
 	refs.root.style.removeProperty("--new-year-pulse-delay");
 	refs.root.classList.add("is-greeting");
@@ -593,7 +556,6 @@ function clearTimers(): void {
  * 表示物を取り除く（状態は保持する。ページ遷移後の再開用）
  */
 function detach(): void {
-	clearPageEffect();
 	stopMorse();
 	clearTimers();
 	document.removeEventListener("visibilitychange", onVisibilityChange);
@@ -612,7 +574,6 @@ function detach(): void {
  */
 function enterConfetti(): void {
 	if (phase !== "greeting" && phase !== "confetti") return;
-	clearPageEffect();
 	phase = "confetti";
 	destroyBg();
 	themeChangeLock(false);
