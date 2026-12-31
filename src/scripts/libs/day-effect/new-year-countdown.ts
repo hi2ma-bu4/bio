@@ -50,7 +50,6 @@ interface OverlayRefs {
 	};
 	greeting: HTMLElement;
 	greetingYearDigits: DigitRefs[];
-	vibrateButton: HTMLButtonElement;
 	progressFill: HTMLElement;
 }
 
@@ -93,12 +92,6 @@ let leaving = false;
 let yearAnimated = false;
 /** モールス振動を鳴らしたか（再開時に鳴らし直さない） */
 let morsePlayed = false;
-/**
- * 振動の有効化状態。ブラウザは一度もタップされていないページからの
- * navigator.vibrate をブロックするため、年越し前にボタンで有効化してもらう。
- * null は未操作（年越し時に試行だけする）、true は有効化済み、false は明示的にOFF。
- */
-let vibrationArmed: boolean | null = null;
 /** 最後の10秒の発光を秒境界へ合わせ直す必要があるか */
 let pulseSyncPending = true;
 
@@ -240,55 +233,6 @@ function setUnit(unit: UnitRefs, text: string): void {
 }
 
 /**
- * 振動ボタンの表示を現在の有効化状態に合わせる
- * @param button - 対象ボタン
- */
-function updateVibrateButton(button: HTMLButtonElement): void {
-	button.setAttribute("aria-pressed", vibrationArmed === true ? "true" : "false");
-	button.textContent =
-		vibrationArmed === true
-			? "年越しの振動 ON"
-			: vibrationArmed === false
-				? "年越しの振動 OFF"
-				: "年越しに振動させる";
-}
-
-/**
- * 振動の有効化／無効化を切り替える
- * 有効化のタップ自体がブラウザのユーザー操作条件を満たし、その場で
- * 短く振動させて鳴ることを確認できる。年越しのモールス振動は
- * この操作があったページでのみブロックされずに鳴る。
- */
-function toggleVibration(): void {
-	if (!refs) return;
-	if (vibrationArmed === true) {
-		vibrationArmed = false;
-		try {
-			navigator.vibrate(0);
-		} catch {
-			// 止められなくても状態表示はOFFにする
-		}
-	} else {
-		vibrationArmed = true;
-		try {
-			// テスト振動。false が返る環境では鳴らないことを表示で伝える
-			if (!navigator.vibrate([70, 60, 70])) {
-				refs.vibrateButton.textContent = "この環境では振動できません";
-				refs.vibrateButton.setAttribute("aria-pressed", "false");
-				vibrationArmed = false;
-				return;
-			}
-		} catch {
-			refs.vibrateButton.textContent = "この環境では振動できません";
-			refs.vibrateButton.setAttribute("aria-pressed", "false");
-			vibrationArmed = false;
-			return;
-		}
-	}
-	updateVibrateButton(refs.vibrateButton);
-}
-
-/**
  * オーバーレイのDOMを一度だけ組み立てる
  * 以後の更新はテキストの差し替えだけを行い、innerHTML の再生成はしない
  * @returns 各要素への参照
@@ -344,15 +288,6 @@ function createOverlay(): OverlayRefs {
 
 	greeting.append(greetingYear, greetingText);
 
-	// 振動の有効化ボタン。一度もタップされていないページではブラウザが
-	// navigator.vibrate をブロックするので、年越し前にここで有効化してもらう。
-	// 押した瞬間に短く振動させて、その場で鳴ることを確認できるようにする。
-	const vibrateButton = document.createElement("button");
-	vibrateButton.type = "button";
-	vibrateButton.className = "new-year-countdown__vibrate";
-	vibrateButton.hidden = typeof navigator.vibrate !== "function";
-	vibrateButton.addEventListener("click", toggleVibration);
-	updateVibrateButton(vibrateButton);
 
 	const close = document.createElement("button");
 	close.type = "button";
@@ -361,7 +296,7 @@ function createOverlay(): OverlayRefs {
 	close.textContent = "×";
 	close.addEventListener("click", dismiss);
 
-	root.append(label, unitsRoot, progress, greeting, vibrateButton, close);
+	root.append(label, unitsRoot, progress, greeting, close);
 	return {
 		root,
 		label,
@@ -369,7 +304,6 @@ function createOverlay(): OverlayRefs {
 		units: { days, hours, minutes, seconds },
 		greeting,
 		greetingYearDigits,
-		vibrateButton,
 		progressFill,
 	};
 }
@@ -394,6 +328,40 @@ function pad(n: number): string {
 	return String(n).padStart(2, "0");
 }
 
+
+/**
+ * ページ本体側の演出を更新する
+ * 下部のカウントダウンだけでなく、ページ全体が年越しへ向けて
+ * 金色の光に包まれていく。進行度は大晦日の1日で 0→1 になり、
+ * 最後の1分・10秒では段階を上げて発光を秒境界へ同期させる。
+ * @param remainingMs - 年明けまでの残りミリ秒
+ */
+function updatePageEffect(remainingMs: number): void {
+	const body = document.body;
+	body.classList.add("is-new-year-counting");
+	body.classList.remove("is-new-year-celebrated");
+	body.classList.toggle("is-new-year-final-minute", remainingMs <= 60_000);
+	body.classList.toggle("is-new-year-final-10", remainingMs <= 10_000);
+	const progress = Math.min(1, Math.max(0, 1 - remainingMs / 86_400_000));
+	// 後半ほど変化が目立つよう二乗する（朝はほぼ無変化、夜に寄っていく）
+	body.style.setProperty("--new-year-page-progress", String(progress * progress));
+}
+
+/**
+ * ページ本体側の演出を全て取り除く
+ */
+function clearPageEffect(): void {
+	const body = document.body;
+	body.classList.remove(
+		"is-new-year-counting",
+		"is-new-year-final-minute",
+		"is-new-year-final-10",
+		"is-new-year-celebrated",
+	);
+	body.style.removeProperty("--new-year-page-progress");
+	body.style.removeProperty("--new-year-pulse-delay");
+}
+
 /**
  * カウントダウン表示を更新する
  * @param remainingMs - 年明けまでの残りミリ秒
@@ -407,6 +375,7 @@ function renderCounting(remainingMs: number): void {
 	const minutes = Math.floor((totalSeconds % 3_600) / 60);
 	const seconds = totalSeconds % 60;
 
+	updatePageEffect(remainingMs);
 	setText(refs.label, `${celebrationYear}年まで`);
 	refs.units.days.root.hidden = days === 0;
 	setUnit(refs.units.days, String(days));
@@ -424,6 +393,7 @@ function renderCounting(remainingMs: number): void {
 		const phaseMs = (10_000 - remainingMs) % 1000;
 		refs.root.classList.remove("is-final-10");
 		refs.root.style.setProperty("--new-year-pulse-delay", `${-phaseMs}ms`);
+		document.body.style.setProperty("--new-year-pulse-delay", `${-phaseMs}ms`);
 		void refs.root.offsetWidth;
 		refs.root.classList.add("is-final-10");
 	}
@@ -444,15 +414,12 @@ function renderCounting(remainingMs: number): void {
 
 /**
  * HAPPY NEW YEAR をモールス信号で振動させる（表記は出さない）
- * 一度もタップされていないページではブラウザが vibrate をブロックする
- * ため、事前に振動ボタンで有効化してもらうのが本線。未操作でも
- * ページのどこかをタップ済みなら鳴るので試行はする。明示的にOFFに
- * された場合と、未操作かつ動きを減らす設定の場合だけ鳴らさない。
- * 有効化済みなら動きを減らす設定でも鳴らす（本人の明示的な選択のため）。
+ * 一度もタップされていないページではブラウザが vibrate をブロックするが、
+ * その場合は静かに何もしない。有効化ボタン等で操作を求めることはしない。
+ * 動きを減らす設定の場合も鳴らさない。
  */
 function playMorse(): void {
-	if (morsePlayed || vibrationArmed === false) return;
-	if (vibrationArmed !== true && prefersReducedMotion()) return;
+	if (morsePlayed || prefersReducedMotion()) return;
 	if (typeof navigator.vibrate !== "function") return;
 	morsePlayed = true;
 	const pattern: number[] = [];
@@ -494,9 +461,10 @@ function stopMorse(): void {
  */
 function renderGreeting(animateYear = false): void {
 	if (!refs || targetMs === null || celebrationYear === null) return;
+	document.body.classList.remove("is-new-year-counting", "is-new-year-final-minute", "is-new-year-final-10");
+	document.body.classList.add("is-new-year-celebrated");
 	refs.root.classList.remove("is-final-minute", "is-final-10");
 	refs.root.style.removeProperty("--new-year-pulse-delay");
-	refs.vibrateButton.hidden = true;
 	refs.root.classList.add("is-greeting");
 	refs.root.setAttribute("role", "status");
 	refs.root.removeAttribute("aria-live");
@@ -625,6 +593,7 @@ function clearTimers(): void {
  * 表示物を取り除く（状態は保持する。ページ遷移後の再開用）
  */
 function detach(): void {
+	clearPageEffect();
 	stopMorse();
 	clearTimers();
 	document.removeEventListener("visibilitychange", onVisibilityChange);
@@ -643,6 +612,7 @@ function detach(): void {
  */
 function enterConfetti(): void {
 	if (phase !== "greeting" && phase !== "confetti") return;
+	clearPageEffect();
 	phase = "confetti";
 	destroyBg();
 	themeChangeLock(false);
