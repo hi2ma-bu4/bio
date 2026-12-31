@@ -500,7 +500,6 @@ function preloadFireworks(): void {
 /**
  * 紙吹雪プリセットを先読みして登録だけ済ませる（表示はまだしない）
  * 花火の最中に済ませておき、花火終了と同時に切り替えられるようにする。
- * theme-gold のCSS注入もここで済むが、クラスを付けるまでは見た目は変わらない。
  */
 function preloadConfetti(): void {
 	if (confettiReady || prefersReducedMotion()) return;
@@ -541,15 +540,6 @@ async function showBg(kind: "fireworks" | "confetti", gen: number): Promise<void
 	if (!document.getElementById("bg-canvas")) return;
 	if (bgKind === kind && bgContainer) return;
 
-	if (kind === "confetti") {
-		// ページ遷移で head が差し替わると theme-gold の style が消えるため、
-		// 表示のたびに注入し直す（クラスを付けるまでは見た目は変わらない）
-		const { tsParticles } = await import("@tsparticles/engine");
-		const { loadNewYearPreset } = await import("../tsparticles/new-year");
-		await loadNewYearPreset(tsParticles, false);
-		if (gen !== generation || phase !== expectedPhase) return;
-		if (bgKind === kind && bgContainer) return;
-	}
 
 	// 切り替えは必ず破棄してから。重ねて load しない
 	destroyBg();
@@ -612,13 +602,7 @@ function enterConfetti(): void {
 	updateAllToggleButtonsUI();
 	document.body.classList.add("theme-gold");
 	if (prefersReducedMotion()) {
-		// 動きを減らす設定では紙吹雪も出さず、テーマ色だけ新年にする。
-		// theme-gold のCSSはプリセット側にあるため、注入だけ行う
-		void (async (): Promise<void> => {
-			const { tsParticles } = await import("@tsparticles/engine");
-			const { loadNewYearPreset } = await import("../tsparticles/new-year");
-			await loadNewYearPreset(tsParticles, false);
-		})().catch(() => undefined);
+		// 動きを減らす設定では紙吹雪も出さず、テーマ色だけ新年にする
 		scheduleExpiry();
 		return;
 	}
