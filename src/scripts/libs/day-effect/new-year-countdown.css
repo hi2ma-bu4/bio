@@ -1,0 +1,36 @@
+.new-year-countdown {
+	position: fixed;
+	left: 50%;
+	bottom: max(1rem, env(safe-area-inset-bottom));
+	transform: translateX(-50%);
+	z-index: 50;
+	pointer-events: none;
+	padding: 0.6rem 1.2rem;
+	border-radius: 999px;
+	border: 1px solid rgba(245, 197, 66, 0.65);
+	background: rgba(10, 10, 18, 0.72);
+	color: #fff8e1;
+	font-variant-numeric: tabular-nums;
+	text-align: center;
+	backdrop-filter: blur(6px);
+}
+
+.new-year-countdown__label {
+	display: block;
+	font-size: 0.72rem;
+	letter-spacing: 0.18em;
+	opacity: 0.85;
+}
+
+.new-year-countdown__time {
+	display: block;
+	font-size: clamp(1.4rem, 6vw, 2.2rem);
+	font-weight: 700;
+	line-height: 1.15;
+	color: #ffd700;
+}
+
+.new-year-countdown--greeting .new-year-countdown__time {
+	font-size: clamp(1.1rem, 5vw, 1.8rem);
+	color: #ffffff;
+}

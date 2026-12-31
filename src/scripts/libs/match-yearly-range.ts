@@ -32,6 +32,11 @@ export function matchYearlyRange<T extends string>(target: Date, ranges: readonl
 
 const yearlyRanges = [
 	{
+		id: "new-year",
+		start: { month: 1, day: 1 },
+		end: { month: 1, day: 7 },
+	},
+	{
 		id: "valentine",
 		start: { month: 2, day: 14 },
 		end: { month: 2, day: 14 },
@@ -165,6 +170,11 @@ const yearlyRanges = [
 		id: "christmas",
 		start: { month: 12, day: 10 },
 		end: { month: 12, day: 25 },
+	},
+	{
+		id: "new-years-eve",
+		start: { month: 12, day: 31 },
+		end: { month: 12, day: 31 },
 	},
 ] as const satisfies readonly YearlyRange<string>[];
 

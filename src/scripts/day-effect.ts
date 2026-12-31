@@ -114,6 +114,12 @@ async function initParticles() {
 			case "christmas":
 				preset = "snow";
 				break;
+			case "new-years-eve":
+				preset = "new-years-eve";
+				break;
+			case "new-year":
+				preset = "new-year";
+				break;
 		}
 	}
 
@@ -264,11 +270,24 @@ async function initParticles() {
 			attachManagedEffect(startGyroParallax, stopGyroParallax);
 			break;
 		}
-		case "snow":
+		case "snow": {
 			const { loadSnowPreset } = await import("./libs/tsparticles/snow");
 			loadPreset = loadSnowPreset;
 			theme = "dark";
 			break;
+		}
+		case "new-years-eve": {
+			const { startNewYearCountdown, stopNewYearCountdown } = await import("./libs/day-effect/new-year-countdown");
+			attachManagedEffect(startNewYearCountdown, stopNewYearCountdown);
+			theme = "dark";
+			break;
+		}
+		case "new-year": {
+			const { loadNewYearPreset } = await import("./libs/tsparticles/new-year");
+			loadPreset = loadNewYearPreset;
+			pageThemeClass = "theme-gold";
+			break;
+		}
 		default: {
 			if (!preset || Math.random() >= 0.01) {
 				const { infiniteBasement } = await import("./libs/day-effect/infinite-basement");
