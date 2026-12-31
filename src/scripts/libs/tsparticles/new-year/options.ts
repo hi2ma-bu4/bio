@@ -22,11 +22,23 @@ export function initOptions(engine: Engine): ISourceOptions {
 		pauseOnBlur: true,
 		pauseOnOutsideViewport: true,
 		particles: {
+			// tsparticles はグループの生成数を全体の number.value で頭打ちにするため、
+			// 紙片180＋金粉120の合計をここに置かないと1つも生成されない。
+			// density はグループ側で効かせるので、全体側では有効化しない
+			// （有効化するとグループ外のパーティクルが追加されてしまう）。
+			number: {
+				value: 300,
+			},
 			groups: {
 				// 紙片: 大きめでゆっくり、回転と揺れで裏表が見える
 				confetti: {
 					number: {
-						value: 110,
+						value: 180,
+						// グループの number は正規化されず生のまま密度計算に渡るため、
+						// limit が無いと limit.value の参照で例外になる。0 は上限なし
+						limit: {
+							value: 0,
+						},
 						density: {
 							enable: true,
 							width: 1920,
@@ -82,7 +94,10 @@ export function initOptions(engine: Engine): ISourceOptions {
 				// 金粉: 小さな点が瞬きながら漂う。紙片より速く落とさない
 				goldDust: {
 					number: {
-						value: 80,
+						value: 120,
+						limit: {
+							value: 0,
+						},
 						density: {
 							enable: true,
 							width: 1920,
