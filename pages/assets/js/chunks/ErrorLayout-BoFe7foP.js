@@ -32,4 +32,4 @@ const $$ErrorLayout = createComponent(($$result, $$props, $$slots) => {
 }, "/home/runner/work/bio/bio/src/layouts/ErrorLayout.astro", void 0);
 
 export { $$ErrorLayout as $ };
-//# sourceMappingURL=ErrorLayout-CmWQTEBn.js.map
+//# sourceMappingURL=ErrorLayout-BoFe7foP.js.map
