@@ -19,8 +19,8 @@ const MORSE_WORDS: string[][] = [
 	["-.", ".", ".--"],
 	["-.--", ".", ".-", ".-."],
 ];
-/** モールス1単位の時間。全体で約10.3秒になり、挨拶表示15秒に収まる */
-const MORSE_UNIT_MS = 80;
+/** モールス1単位の時間。全体で約12.9秒になり、挨拶表示15秒に収まる */
+const MORSE_UNIT_MS = 100;
 
 type Phase = "idle" | "counting" | "greeting" | "confetti" | "done" | "dismissed";
 
@@ -50,7 +50,6 @@ interface OverlayRefs {
 	};
 	greeting: HTMLElement;
 	greetingYearDigits: DigitRefs[];
-	morseSymbols: HTMLElement[];
 	progressFill: HTMLElement;
 }
 
@@ -93,7 +92,8 @@ let leaving = false;
 let yearAnimated = false;
 /** モールス振動を鳴らしたか（再開時に鳴らし直さない） */
 let morsePlayed = false;
-let morseTimers: number[] = [];
+/** 最後の10秒の発光を秒境界へ合わせ直す必要があるか */
+let pulseSyncPending = true;
 
 /**
  * 動きを減らす設定かどうか
@@ -286,28 +286,8 @@ function createOverlay(): OverlayRefs {
 		greetingText.appendChild(char);
 	});
 
-	// HAPPY NEW YEAR のモールス表示。振動と同期して光る
-	const morse = document.createElement("div");
-	morse.className = "new-year-countdown__morse";
-	morse.setAttribute("aria-hidden", "true");
-	const morseSymbols: HTMLElement[] = [];
-	for (const word of MORSE_WORDS) {
-		const wordEl = document.createElement("span");
-		wordEl.className = "new-year-countdown__morse-word";
-		for (const letter of word) {
-			const letterEl = document.createElement("span");
-			letterEl.className = "new-year-countdown__morse-letter";
-			for (const symbol of letter) {
-				const symbolEl = document.createElement("span");
-				symbolEl.className = symbol === "." ? "new-year-countdown__morse-dot" : "new-year-countdown__morse-dash";
-				letterEl.appendChild(symbolEl);
-				morseSymbols.push(symbolEl);
-			}
-			wordEl.appendChild(letterEl);
-		}
-		morse.appendChild(wordEl);
-	}
-	greeting.append(greetingYear, greetingText, morse);
+	greeting.append(greetingYear, greetingText);
+
 
 	const close = document.createElement("button");
 	close.type = "button";
@@ -324,7 +304,6 @@ function createOverlay(): OverlayRefs {
 		units: { days, hours, minutes, seconds },
 		greeting,
 		greetingYearDigits,
-		morseSymbols,
 		progressFill,
 	};
 }
@@ -349,6 +328,40 @@ function pad(n: number): string {
 	return String(n).padStart(2, "0");
 }
 
+
+/**
+ * ページ本体側の演出を更新する
+ * 下部のカウントダウンだけでなく、ページ全体が年越しへ向けて
+ * 金色の光に包まれていく。進行度は大晦日の1日で 0→1 になり、
+ * 最後の1分・10秒では段階を上げて発光を秒境界へ同期させる。
+ * @param remainingMs - 年明けまでの残りミリ秒
+ */
+function updatePageEffect(remainingMs: number): void {
+	const body = document.body;
+	body.classList.add("is-new-year-counting");
+	body.classList.remove("is-new-year-celebrated");
+	body.classList.toggle("is-new-year-final-minute", remainingMs <= 60_000);
+	body.classList.toggle("is-new-year-final-10", remainingMs <= 10_000);
+	const progress = Math.min(1, Math.max(0, 1 - remainingMs / 86_400_000));
+	// 後半ほど変化が目立つよう二乗する（朝はほぼ無変化、夜に寄っていく）
+	body.style.setProperty("--new-year-page-progress", String(progress * progress));
+}
+
+/**
+ * ページ本体側の演出を全て取り除く
+ */
+function clearPageEffect(): void {
+	const body = document.body;
+	body.classList.remove(
+		"is-new-year-counting",
+		"is-new-year-final-minute",
+		"is-new-year-final-10",
+		"is-new-year-celebrated",
+	);
+	body.style.removeProperty("--new-year-page-progress");
+	body.style.removeProperty("--new-year-pulse-delay");
+}
+
 /**
  * カウントダウン表示を更新する
  * @param remainingMs - 年明けまでの残りミリ秒
@@ -362,6 +375,7 @@ function renderCounting(remainingMs: number): void {
 	const minutes = Math.floor((totalSeconds % 3_600) / 60);
 	const seconds = totalSeconds % 60;
 
+	updatePageEffect(remainingMs);
 	setText(refs.label, `${celebrationYear}年まで`);
 	refs.units.days.root.hidden = days === 0;
 	setUnit(refs.units.days, String(days));
@@ -369,7 +383,20 @@ function renderCounting(remainingMs: number): void {
 	setUnit(refs.units.minutes, pad(minutes));
 	setUnit(refs.units.seconds, pad(seconds));
 	refs.root.classList.toggle("is-final-minute", remainingMs <= 60_000);
-	refs.root.classList.toggle("is-final-10", remainingMs <= 10_000);
+	const final10 = remainingMs <= 10_000;
+	if (!final10) pulseSyncPending = true;
+	refs.root.classList.toggle("is-final-10", final10);
+	if (final10 && pulseSyncPending) {
+		// 発光の山を秒が切り替わる瞬間（残りが整数秒になる点）に合わせる。
+		// 一度外して付け直し、負の遅延で位相をそろえてから開始する
+		pulseSyncPending = false;
+		const phaseMs = (10_000 - remainingMs) % 1000;
+		refs.root.classList.remove("is-final-10");
+		refs.root.style.setProperty("--new-year-pulse-delay", `${-phaseMs}ms`);
+		document.body.style.setProperty("--new-year-pulse-delay", `${-phaseMs}ms`);
+		void refs.root.offsetWidth;
+		refs.root.classList.add("is-final-10");
+	}
 	// 最後の1分は金色の進捗バーが満ちていく
 	refs.progressFill.style.width =
 		remainingMs <= 60_000 ? `${Math.min(100, Math.max(0, (1 - remainingMs / 60_000) * 100))}%` : "0%";
@@ -386,67 +413,37 @@ function renderCounting(remainingMs: number): void {
 }
 
 /**
- * HAPPY NEW YEAR をモールス信号で振動させ、表示も同期して光らせる
- * 非対応環境と動きを減らす設定では振動させない。閉じたら stopMorse で止まる。
+ * HAPPY NEW YEAR をモールス信号で振動させる（表記は出さない）
+ * 一度もタップされていないページではブラウザが vibrate をブロックするが、
+ * その場合は静かに何もしない。有効化ボタン等で操作を求めることはしない。
+ * 動きを減らす設定の場合も鳴らさない。
  */
 function playMorse(): void {
-	if (morsePlayed || prefersReducedMotion() || !refs) return;
+	if (morsePlayed || prefersReducedMotion()) return;
+	if (typeof navigator.vibrate !== "function") return;
 	morsePlayed = true;
-	// 振動パターン（振動・休止の交互）と、符号ごとの点灯時刻を同じ走査で作る
 	const pattern: number[] = [];
-	const lightAt: { index: number; startMs: number; durationMs: number }[] = [];
-	let cursorMs = 0;
-	let symbolIndex = 0;
 	MORSE_WORDS.forEach((word, wordIndex) => {
 		word.forEach((letter, letterIndex) => {
 			[...letter].forEach((symbol, symbolPos) => {
-				const durationMs = (symbol === "." ? 1 : 3) * MORSE_UNIT_MS;
-				pattern.push(durationMs);
-				lightAt.push({ index: symbolIndex++, startMs: cursorMs, durationMs });
-				cursorMs += durationMs;
-				if (symbolPos < letter.length - 1) {
-					pattern.push(MORSE_UNIT_MS);
-					cursorMs += MORSE_UNIT_MS;
-				}
+				pattern.push((symbol === "." ? 1 : 3) * MORSE_UNIT_MS);
+				if (symbolPos < letter.length - 1) pattern.push(MORSE_UNIT_MS);
 			});
-			if (letterIndex < word.length - 1) {
-				pattern.push(MORSE_UNIT_MS * 3);
-				cursorMs += MORSE_UNIT_MS * 3;
-			}
+			if (letterIndex < word.length - 1) pattern.push(MORSE_UNIT_MS * 3);
 		});
-		if (wordIndex < MORSE_WORDS.length - 1) {
-			pattern.push(MORSE_UNIT_MS * 7);
-			cursorMs += MORSE_UNIT_MS * 7;
-		}
+		if (wordIndex < MORSE_WORDS.length - 1) pattern.push(MORSE_UNIT_MS * 7);
 	});
-	if (typeof navigator.vibrate === "function") {
-		try {
-			navigator.vibrate(pattern);
-		} catch {
-			// 振動できない環境では表示の点灯だけ行う
-		}
-	}
-	const symbols = refs.morseSymbols;
-	const gen = generation;
-	for (const { index, startMs, durationMs } of lightAt) {
-		morseTimers.push(
-			window.setTimeout(() => {
-				if (gen !== generation) return;
-				symbols[index]?.classList.add("is-lit");
-				morseTimers.push(
-					window.setTimeout(() => symbols[index]?.classList.remove("is-lit"), durationMs),
-				);
-			}, startMs),
-		);
+	try {
+		navigator.vibrate(pattern);
+	} catch {
+		// 振動できない環境では何もしない
 	}
 }
 
 /**
- * モールス振動と点灯を止める（閉じたとき・ページ遷移時）
+ * モールス振動を止める（閉じたとき・ページ遷移時）
  */
 function stopMorse(): void {
-	for (const timer of morseTimers) window.clearTimeout(timer);
-	morseTimers = [];
 	if (typeof navigator.vibrate === "function") {
 		try {
 			navigator.vibrate(0);
@@ -454,7 +451,6 @@ function stopMorse(): void {
 			// 止められなくても表示側は止まっている
 		}
 	}
-	refs?.morseSymbols.forEach((el) => el.classList.remove("is-lit"));
 }
 
 /**
@@ -465,7 +461,10 @@ function stopMorse(): void {
  */
 function renderGreeting(animateYear = false): void {
 	if (!refs || targetMs === null || celebrationYear === null) return;
+	document.body.classList.remove("is-new-year-counting", "is-new-year-final-minute", "is-new-year-final-10");
+	document.body.classList.add("is-new-year-celebrated");
 	refs.root.classList.remove("is-final-minute", "is-final-10");
+	refs.root.style.removeProperty("--new-year-pulse-delay");
 	refs.root.classList.add("is-greeting");
 	refs.root.setAttribute("role", "status");
 	refs.root.removeAttribute("aria-live");
@@ -594,6 +593,7 @@ function clearTimers(): void {
  * 表示物を取り除く（状態は保持する。ページ遷移後の再開用）
  */
 function detach(): void {
+	clearPageEffect();
 	stopMorse();
 	clearTimers();
 	document.removeEventListener("visibilitychange", onVisibilityChange);
@@ -612,6 +612,7 @@ function detach(): void {
  */
 function enterConfetti(): void {
 	if (phase !== "greeting" && phase !== "confetti") return;
+	clearPageEffect();
 	phase = "confetti";
 	destroyBg();
 	themeChangeLock(false);
@@ -748,6 +749,8 @@ function tick(): void {
 function onVisibilityChange(): void {
 	if (document.visibilityState !== "visible") return;
 	if (phase === "counting") {
+		// 裏で止まっていた発光アニメーションの位相を秒境界へ合わせ直す
+		pulseSyncPending = true;
 		if (tickTimer !== null) window.clearTimeout(tickTimer);
 		tick();
 	} else if (phase === "greeting" || phase === "confetti") {

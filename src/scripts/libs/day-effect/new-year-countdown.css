@@ -257,9 +257,8 @@
 
 /* --- 最後の10秒: 金色の脈動と数字の強調 --- */
 .new-year-countdown.is-final-10 {
-	animation:
-		new-year-countdown-in 480ms cubic-bezier(0.22, 1, 0.36, 1) both,
-		new-year-countdown-pulse 1s ease-in-out 480ms infinite;
+	/* 遅延はJSが秒境界に合わせて負の値で渡す。周期1秒で数字と同期する */
+	animation: new-year-countdown-pulse 1s ease-out var(--new-year-pulse-delay, 0ms) infinite;
 }
 
 .new-year-countdown.is-final-10 .new-year-countdown__value {
@@ -274,21 +273,21 @@
 }
 
 @keyframes new-year-countdown-pulse {
-	0%,
+	/* 0%が発光の山。JSの遅延調整で秒が切り替わる瞬間に山が来る */
+	0% {
+		border-color: rgba(255, 215, 94, 1);
+		box-shadow:
+			inset 0 0 0 3px rgba(10, 12, 24, 0.88),
+			inset 0 0 0 4px rgba(255, 215, 94, 0.9),
+			0 0 44px rgba(245, 197, 66, 0.65),
+			0 12px 32px rgba(0, 0, 0, 0.45);
+	}
 	100% {
 		border-color: rgba(245, 197, 66, 0.95);
 		box-shadow:
 			inset 0 0 0 3px rgba(10, 12, 24, 0.88),
 			inset 0 0 0 4px rgba(245, 197, 66, 0.55),
 			0 0 24px rgba(245, 197, 66, 0.35),
-			0 12px 32px rgba(0, 0, 0, 0.45);
-	}
-	50% {
-		border-color: rgba(255, 215, 94, 1);
-		box-shadow:
-			inset 0 0 0 3px rgba(10, 12, 24, 0.88),
-			inset 0 0 0 4px rgba(255, 215, 94, 0.9),
-			0 0 44px rgba(245, 197, 66, 0.65),
 			0 12px 32px rgba(0, 0, 0, 0.45);
 	}
 }
@@ -356,54 +355,6 @@
 	}
 }
 
-/* --- HAPPY NEW YEAR モールス表示 --- */
-.new-year-countdown__morse {
-	display: flex;
-	justify-content: center;
-	align-items: center;
-	gap: 0.55rem;
-	width: 100%;
-	margin-top: 0.6rem;
-}
-
-.new-year-countdown__morse-word {
-	display: inline-flex;
-	gap: 0.28rem;
-}
-
-.new-year-countdown__morse-letter {
-	display: inline-flex;
-	align-items: center;
-	gap: 0.12rem;
-}
-
-.new-year-countdown__morse-dot,
-.new-year-countdown__morse-dash {
-	display: inline-block;
-	height: 0.28rem;
-	flex: 0 1 auto;
-	min-width: 2px;
-	border-radius: 999px;
-	background: rgba(255, 248, 225, 0.22);
-	transition:
-		background 60ms linear,
-		box-shadow 60ms linear;
-}
-
-.new-year-countdown__morse-dot {
-	width: 0.28rem;
-}
-
-.new-year-countdown__morse-dash {
-	width: 0.68rem;
-}
-
-.new-year-countdown__morse-dot.is-lit,
-.new-year-countdown__morse-dash.is-lit {
-	background: #ffd75e;
-	box-shadow: 0 0 12px rgba(255, 215, 94, 0.9);
-}
-
 @media (prefers-reduced-motion: reduce) {
 	.new-year-countdown.is-final-10,
 	.new-year-countdown__greeting-char,
@@ -412,9 +363,7 @@
 	}
 
 	.new-year-countdown__digit-track.is-rolling,
-	.new-year-countdown__progress-fill,
-	.new-year-countdown__morse-dot,
-	.new-year-countdown__morse-dash {
+	.new-year-countdown__progress-fill {
 		transition: none;
 	}
 }
@@ -425,10 +374,99 @@
 		border: 1px solid CanvasText;
 	}
 
-	.new-year-countdown__progress-fill,
-	.new-year-countdown__morse-dot,
-	.new-year-countdown__morse-dash {
+	.new-year-countdown__progress-fill {
 		background: CanvasText;
 		box-shadow: none;
+	}
+
+}
+
+/* --- ページ本体の演出（day-effect注入時のみ存在する） --- */
+/* 年越しが近づくほど、ページ全体に金色の光と縁の発光が満ちていく。
+   カウントダウン枠（z-index: 35）より下、本文より上に薄く重ねるだけで、
+   操作は一切邪魔しない */
+body.is-new-year-counting::before,
+body.is-new-year-celebrated::before {
+	content: "";
+	position: fixed;
+	inset: 0;
+	z-index: 30;
+	pointer-events: none;
+	background:
+		radial-gradient(ellipse at 50% 115%, rgba(245, 197, 66, 0.55), rgba(245, 197, 66, 0) 62%),
+		radial-gradient(ellipse at center, rgba(185, 28, 28, 0) 55%, rgba(120, 53, 15, 0.5) 100%);
+	opacity: calc(var(--new-year-page-progress, 0) * 0.85);
+	transition: opacity 1s linear;
+}
+
+/* 下端から金色の光がせり上がってくる層 */
+body.is-new-year-counting::after {
+	content: "";
+	position: fixed;
+	left: 0;
+	right: 0;
+	bottom: 0;
+	z-index: 30;
+	pointer-events: none;
+	height: calc(var(--new-year-page-progress, 0) * 22vh);
+	background: linear-gradient(0deg, rgba(245, 197, 66, 0.28), rgba(245, 197, 66, 0));
+	transition: height 1s linear;
+}
+
+/* 最後の1分は光を強める */
+body.is-new-year-final-minute::before {
+	opacity: calc(0.55 + var(--new-year-page-progress, 0) * 0.45);
+}
+
+/* 最後の10秒はページ全体の縁が、数字の切り替わりと同期して発光する */
+body.is-new-year-final-10::before {
+	animation: new-year-page-pulse 1s ease-out var(--new-year-pulse-delay, 0ms) infinite;
+}
+
+@keyframes new-year-page-pulse {
+	0% {
+		opacity: 1;
+		box-shadow: inset 0 0 120px rgba(255, 215, 94, 0.75);
+	}
+	100% {
+		opacity: 0.72;
+		box-shadow: inset 0 0 40px rgba(245, 197, 66, 0.3);
+	}
+}
+
+/* 年明けの瞬間は金色の閃光がページ全体を洗って消える */
+body.is-new-year-celebrated::before {
+	animation: new-year-page-flash 2.8s ease-out both;
+}
+
+@keyframes new-year-page-flash {
+	0% {
+		opacity: 1;
+		box-shadow: inset 0 0 160px rgba(255, 224, 130, 0.95);
+	}
+	100% {
+		opacity: 0;
+		box-shadow: inset 0 0 0 rgba(255, 224, 130, 0);
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	body.is-new-year-counting::before,
+	body.is-new-year-counting::after {
+		transition: none;
+	}
+
+	body.is-new-year-final-10::before,
+	body.is-new-year-celebrated::before {
+		animation: none;
+		opacity: 0.35;
+	}
+}
+
+@media (forced-colors: active) {
+	body.is-new-year-counting::before,
+	body.is-new-year-counting::after,
+	body.is-new-year-celebrated::before {
+		display: none;
 	}
 }
