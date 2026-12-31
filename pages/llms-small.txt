@@ -36,6 +36,16 @@ URL: https://hi2ma-bu4.github.io/bio/link/
 
 ---
 
+# Offline
+
+> オフラインのためページを表示できません。
+
+URL: https://hi2ma-bu4.github.io/bio/offline/
+
+## オフラインです
+
+---
+
 # Works
 
 > JavaScript/TypeScript を中心に用いた、個人開発の制作物一覧ページです。
