@@ -4,3 +4,17 @@ body * {
 	user-select: none !important;
 	-webkit-user-select: none !important;
 }
+
+/*
+ * 落ちた要素だけ触れるようにする。
+ * 元の場所に残った透明な入れ物・覆いがタップを吸うと、
+ * 見えないものに触れてしまうため。
+ */
+body * {
+	pointer-events: none !important;
+}
+
+body [data-gravity-active],
+body [data-gravity-active] * {
+	pointer-events: auto !important;
+}
