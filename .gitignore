@@ -6,4 +6,6 @@
 .DS_Store
 *.log
 
-# distを除外するとGitHub Pagesで公開できなくなるため、distは除外しない
+# distはGitHub Actions (deploy-dist.yml) でビルドして公開するため、コミットしない
+# 既に追跡中のdistはこの指定だけでは外れないので、移行確認後に手動で追跡を外すこと
+/dist/
