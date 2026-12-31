@@ -438,7 +438,6 @@ function attachSmartClick(el: HTMLElement): void {
 	let startX: number = 0;
 	let startY: number = 0;
 	let moved = false;
-	let pointerType = "mouse";
 	let suppressNativeClickUntil = 0;
 
 	const shouldTreatAsTap = (x: number, y: number): boolean => {
@@ -448,18 +447,24 @@ function attachSmartClick(el: HTMLElement): void {
 		return dist <= DRAG_THRESHOLD;
 	};
 
-	const handlePointerDown = (e: PointerEvent) => {
-		startX = e.clientX;
-		startY = e.clientY;
-		moved = false;
-		pointerType = e.pointerType || "mouse";
-	};
+	// 掴んだ瞬間に物理で要素がずれるため、離した位置が要素の外になり、
+	// ブラウザのclickが共通の祖先へ飛んで操作部品に届かないことがある
+	// （Worksカードをクリックしてもモーダルが開かない等）。
+	// 押した位置から動かさずに離したら、離した位置によらず
+	// 押した要素へのクリックとして扱う。移動の追跡も要素外まで行うため
+	// windowで受ける。
 	const handlePointerMove = (e: PointerEvent) => {
 		if (moved) return;
 		moved = !shouldTreatAsTap(e.clientX, e.clientY);
 	};
-	const handlePointerUp = () => {
-		if (pointerType === "mouse" || moved || !isInteractiveElement(el)) return;
+	const detachWindowListeners = (): void => {
+		window.removeEventListener("pointermove", handlePointerMove);
+		window.removeEventListener("pointerup", handlePointerUp);
+		window.removeEventListener("pointercancel", handlePointerCancel);
+	};
+	const handlePointerUp = (e: PointerEvent) => {
+		detachWindowListeners();
+		if (moved || !shouldTreatAsTap(e.clientX, e.clientY) || !isInteractiveElement(el)) return;
 
 		suppressNativeClickUntil = performance.now() + 450;
 		window.setTimeout(() => {
@@ -470,6 +475,15 @@ function attachSmartClick(el: HTMLElement): void {
 	};
 	const handlePointerCancel = () => {
 		moved = true;
+		detachWindowListeners();
+	};
+	const handlePointerDown = (e: PointerEvent) => {
+		startX = e.clientX;
+		startY = e.clientY;
+		moved = false;
+		window.addEventListener("pointermove", handlePointerMove, { passive: true });
+		window.addEventListener("pointerup", handlePointerUp, { passive: true });
+		window.addEventListener("pointercancel", handlePointerCancel, { passive: true });
 	};
 	const handleClick = (e: MouseEvent) => {
 		if (performance.now() < suppressNativeClickUntil && e.detail !== 0) {
@@ -493,16 +507,11 @@ function attachSmartClick(el: HTMLElement): void {
 	};
 
 	el.addEventListener("pointerdown", handlePointerDown, { passive: true });
-	el.addEventListener("pointermove", handlePointerMove, { passive: true });
-	el.addEventListener("pointerup", handlePointerUp, { passive: true });
-	el.addEventListener("pointercancel", handlePointerCancel, { passive: true });
 	el.addEventListener("click", handleClick, true);
 
 	(el as GravityElementWithCleanup).__gravityCleanup__ = () => {
 		el.removeEventListener("pointerdown", handlePointerDown);
-		el.removeEventListener("pointermove", handlePointerMove);
-		el.removeEventListener("pointerup", handlePointerUp);
-		el.removeEventListener("pointercancel", handlePointerCancel);
+		detachWindowListeners();
 		el.removeEventListener("click", handleClick, true);
 	};
 }
@@ -937,31 +946,57 @@ export function initializePhysicsEngine(selectors: string[] | string = defaultSe
 	};
 	frameId = requestAnimationFrame(renderLoop);
 
-	// サイドバーメニューが開いている間は物理を止めてメニューを操作できるようにし、
-	// 閉じたら再開する。以前は「aria-hiddenが外れたfixed要素」を覆いとみなして
-	// 重力自体を終了していたが、ページ遷移直後にヘッダー側の初期化が
-	// 覆いラベルのaria-hiddenをfalseへ書き換えるため、遷移先で誤って終了していた。
-	// メニューの開閉はチェックボックスの状態そのもので判定する。
-	const syncMenuState = (): void => {
+	// サイドバーメニューやモーダルが開いている間は物理を止めてそちらを
+	// 操作できるようにし、閉じたら再開する。以前はモーダルを開くと重力自体を
+	// 終了していたため、落ちた要素が一斉に元の場所へ戻り、閉じても再開しなかった。
+	// あわせて終了時のスクロール復元がモーダル側のスクロールロックを上書きし、
+	// 閉じた後にbodyのoverflow: hiddenだけが残っていた。
+	// 一時停止の理由はメニューとモーダルで別々に持ち、両方閉じてから再開する。
+	let menuOpen = false;
+	let modalOpen = false;
+	const syncPausedState = (): void => {
 		if (stopped) return;
-		const toggle = document.getElementById("mobile-menu-toggle") as HTMLInputElement | null;
-		const menuOpen = toggle?.checked === true;
-		if (menuOpen === paused) return;
-		paused = menuOpen;
+		if (menuOpen) {
+			document.documentElement.setAttribute("data-gravity-menu-open", "");
+		} else {
+			document.documentElement.removeAttribute("data-gravity-menu-open");
+		}
+		if (modalOpen) {
+			document.documentElement.setAttribute("data-gravity-modal-open", "");
+		} else {
+			document.documentElement.removeAttribute("data-gravity-modal-open");
+		}
+		const shouldPause = menuOpen || modalOpen;
+		if (shouldPause === paused) return;
+		paused = shouldPause;
 		if (paused) {
 			if (frameId != null) {
 				cancelAnimationFrame(frameId);
 				frameId = null;
 			}
 			detachMouseListeners();
-			document.documentElement.setAttribute("data-gravity-menu-open", "");
 		} else {
-			document.documentElement.removeAttribute("data-gravity-menu-open");
 			attachMouseListeners();
 			if (frameId == null) {
 				frameId = requestAnimationFrame(renderLoop);
 			}
 		}
+	};
+	// メニューの開閉はチェックボックスの状態そのもので判定する。
+	// 以前は「aria-hiddenが外れたfixed要素」を覆いとみなして重力自体を
+	// 終了していたが、ページ遷移直後にヘッダー側の初期化が覆いラベルの
+	// aria-hiddenをfalseへ書き換えるため、遷移先で誤って終了していた。
+	const syncMenuState = (): void => {
+		const toggle = document.getElementById("mobile-menu-toggle") as HTMLInputElement | null;
+		menuOpen = toggle?.checked === true;
+		syncPausedState();
+	};
+	// モーダルの開閉はdialogのopen状態そのもので判定する。
+	// 閉じるボタン・Escape・backdropのどれで閉じてもopenが外れるため、
+	// 閉じ方ごとに分岐しなくてよい。
+	const syncModalState = (): void => {
+		modalOpen = document.querySelector("dialog[open]") !== null;
+		syncPausedState();
 	};
 	const handleMenuToggleChange = (event: Event): void => {
 		if (event.target instanceof HTMLElement && event.target.id === "mobile-menu-toggle") {
@@ -969,16 +1004,21 @@ export function initializePhysicsEngine(selectors: string[] | string = defaultSe
 		}
 	};
 	document.addEventListener("change", handleMenuToggleChange, true);
+	// closeイベントはバブルしないため、捕捉フェーズで拾う。
+	// open属性の変化でも同期するので、こちらは取りこぼし防止。
+	const handleDialogClose = (event: Event): void => {
+		if (event.target instanceof HTMLDialogElement) {
+			syncModalState();
+		}
+	};
+	document.addEventListener("close", handleDialogClose, true);
 
 	mutationObserver = new MutationObserver((mutations) => {
 		for (const mutation of mutations) {
 			const target = mutation.target;
 			if (!(target instanceof HTMLElement)) continue;
-			if (target instanceof HTMLDialogElement && target.open) {
-				// モーダルは重力を終了してそちらを操作できるようにする。
-				// 落ちた要素以外は触れない状態のため、覆いの中身が触れないまま残ると詰む。
-				stopPhysicsEngine();
-				return;
+			if (target instanceof HTMLDialogElement) {
+				syncModalState();
 			}
 			// 閉じるボタン・Escape・リンク経由の閉じ方はchangeイベントを出さないため、
 			// メニュー本体のaria-hidden変化でも開閉を同期する。
@@ -994,8 +1034,10 @@ export function initializePhysicsEngine(selectors: string[] | string = defaultSe
 		attributes: true,
 		attributeFilter: ["class", "hidden", "open", "aria-hidden", "inert"],
 	});
-	// メニューを開いたまま遷移してきた場合など、開始時点で開いていれば止めておく
+	// メニューやモーダルを開いたまま遷移してきた場合など、
+	// 開始時点で開いていれば止めておく
 	syncMenuState();
+	syncModalState();
 
 	// 画面回転やリサイズで壁が古い寸法のまま残ると、要素が画面外へ抜けたり
 	// 見えない壁にぶつかったりするため、壁を作り直して箱を画面内へ戻す。
@@ -1025,7 +1067,9 @@ export function initializePhysicsEngine(selectors: string[] | string = defaultSe
 	activeCleanup = () => {
 		stopped = true;
 		document.removeEventListener("change", handleMenuToggleChange, true);
+		document.removeEventListener("close", handleDialogClose, true);
 		document.documentElement.removeAttribute("data-gravity-menu-open");
+		document.documentElement.removeAttribute("data-gravity-modal-open");
 		detachMouseListeners();
 		if (syncFrameId != null) {
 			cancelAnimationFrame(syncFrameId);
