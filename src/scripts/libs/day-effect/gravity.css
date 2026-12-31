@@ -18,3 +18,22 @@ body [data-gravity-active],
 body [data-gravity-active] * {
 	pointer-events: auto !important;
 }
+
+/*
+ * サイドバーメニューが開いている間は、メニューと覆いだけ触れるようにし、
+ * 落ちた要素（z-index: 1000）より前に出す。
+ * 物理はその間止まっているため、背後の要素と競合しない。
+ */
+html[data-gravity-menu-open] #mobile-nav,
+html[data-gravity-menu-open] #mobile-nav *,
+html[data-gravity-menu-open] label[for="mobile-menu-toggle"] {
+	pointer-events: auto !important;
+}
+
+html[data-gravity-menu-open] label[for="mobile-menu-toggle"] {
+	z-index: 1001 !important;
+}
+
+html[data-gravity-menu-open] #mobile-nav {
+	z-index: 1002 !important;
+}

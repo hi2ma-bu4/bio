@@ -58,6 +58,14 @@ interface ViewportRect {
 	bottom: number;
 }
 
+// Matter.Mouse のイベントハンドラは型定義に無いため、リスナー着脱用に補う
+interface GravityMouse extends Matter.Mouse {
+	mousemove: (event: Event) => void;
+	mousedown: (event: Event) => void;
+	mouseup: (event: Event) => void;
+	mousewheel: (event: Event) => void;
+}
+
 // --- ユーティリティ関数 ---
 
 /**
@@ -187,16 +195,6 @@ function getViewportRect(): ViewportRect {
 		right: window.innerWidth,
 		bottom: window.innerHeight,
 	};
-}
-
-/**
- * 矩形がビューポートと交差しているかどうかを判定する
- * @param rect - 対象の矩形
- * @param viewport - ビューポートの矩形
- * @returns 交差していれば true
- */
-function intersectsViewport(rect: DOMRect, viewport: ViewportRect): boolean {
-	return rect.right > viewport.left && rect.left < viewport.right && rect.bottom > viewport.top && rect.top < viewport.bottom;
 }
 
 /**
@@ -350,6 +348,9 @@ function isRenderableElement(element: HTMLElement, viewport: ViewportRect): bool
 	if (element instanceof HTMLInputElement && element.type === "hidden") return false;
 	if (isAriaHidden(element)) return false;
 	if (isVisuallyHiddenPlacement(element)) return false;
+	// サイドバーメニューの中身はページコンテンツではない。
+	// メニューが開いた状態で開始・再開したときに中身が落ちると操作できなくなる。
+	if (element.closest("#mobile-nav")) return false;
 
 	const style = window.getComputedStyle(element);
 	if (style.display === "none") return false;
@@ -526,9 +527,15 @@ export function initializePhysicsEngine(selectors: string[] | string = defaultSe
 
 	// 落ちた要素は画面座標に固定されるため、背後のページがスクロールすると
 	// 見えている内容と物理の位置がずれる。実行中はスクロールを止める。
+	// メニューを開いたままページ遷移すると、遷移先でメニューが閉じる前に
+	// ここが再開することがある。その時点のbodyはメニューのスクロールロック
+	// （overflow: hidden）なので、それを通常状態として覚えると停止後も
+	// スクロールできないままになる。
+	const menuToggleAtStart = document.getElementById("mobile-menu-toggle") as HTMLInputElement | null;
+	const menuOpenAtStart = menuToggleAtStart?.checked === true;
 	const scrollSnapshot = {
 		htmlOverflow: document.documentElement.style.overflow,
-		bodyOverflow: document.body.style.overflow,
+		bodyOverflow: menuOpenAtStart ? "" : document.body.style.overflow,
 		overscrollBehavior: document.documentElement.style.overscrollBehavior,
 	};
 	document.documentElement.style.overflow = "hidden";
@@ -559,16 +566,40 @@ export function initializePhysicsEngine(selectors: string[] | string = defaultSe
 	buildWalls();
 
 	// --- マウス操作 ---
-	const mouse: Matter.Mouse = Mouse.create(document.body);
+	const mouse = Mouse.create(document.body) as GravityMouse;
 	const mouseConstraint: Matter.MouseConstraint = MouseConstraint.create(engine, {
 		mouse: mouse,
 		constraint: { stiffness: 0.2, damping: 0.1, render: { visible: false } },
 	});
 	World.add(world, mouseConstraint);
 
-	// スクロール無効化
-	mouse.element.removeEventListener("mousewheel", (mouse as any).mousewheel);
-	mouse.element.removeEventListener("DOMMouseScroll", (mouse as any).mousewheel);
+	// MatterのMouseはtouchstart/touchendでpreventDefaultするため、リスナーを
+	// 残したまま止めると、その後のタップでclickが生成されなくなり、
+	// メニューの閉じるボタンやリンクが一切効かず詰む。
+	// clearSourceEventsは捕捉済みイベントを消すだけでリスナーは外れないため、
+	// 自分で着脱する。一時停止（メニュー展開中）と停止の両方で外す。
+	let mouseListenersAttached = true;
+	const detachMouseListeners = (): void => {
+		if (!mouseListenersAttached) return;
+		mouseListenersAttached = false;
+		mouse.element.removeEventListener("mousemove", mouse.mousemove);
+		mouse.element.removeEventListener("mousedown", mouse.mousedown);
+		mouse.element.removeEventListener("mouseup", mouse.mouseup);
+		mouse.element.removeEventListener("wheel", mouse.mousewheel);
+		mouse.element.removeEventListener("touchmove", mouse.mousemove);
+		mouse.element.removeEventListener("touchstart", mouse.mousedown);
+		mouse.element.removeEventListener("touchend", mouse.mouseup);
+		Mouse.clearSourceEvents(mouse);
+		mouse.button = -1;
+		if (mouseConstraint.body) {
+			mouseConstraint.constraint.bodyB = null;
+		}
+	};
+	const attachMouseListeners = (): void => {
+		if (mouseListenersAttached) return;
+		mouseListenersAttached = true;
+		Mouse.setElement(mouse, mouse.element);
+	};
 
 	const boxes: PhysicsBox[] = [];
 	const boxByElement = new Map<HTMLElement, PhysicsBox>();
@@ -855,6 +886,7 @@ export function initializePhysicsEngine(selectors: string[] | string = defaultSe
 		addStyle(gravityStyles, "gravity-selection-lock");
 		addInitialBoxes(initialElements);
 	} catch (e) {
+		detachMouseListeners();
 		removeStyle("gravity-selection-lock");
 		document.documentElement.style.overflow = scrollSnapshot.htmlOverflow;
 		document.body.style.overflow = scrollSnapshot.bodyOverflow;
@@ -863,68 +895,11 @@ export function initializePhysicsEngine(selectors: string[] | string = defaultSe
 		return;
 	}
 
-	let overlayCheckTimer: number | null = null;
-	mutationObserver = new MutationObserver((mutations) => {
-		// モーダルやメニューのような覆いが開いたら、重力を止めてそちらを操作できるようにする。
-		// 落ちた要素以外は触れない状態のため、覆いの中身が触れないまま残ると詰む。
-		for (const mutation of mutations) {
-			const target = mutation.target;
-			if (!(target instanceof HTMLElement)) continue;
-			if (target instanceof HTMLDialogElement && target.open) {
-				stopPhysicsEngine();
-				return;
-			}
-			if (mutation.attributeName === "aria-hidden" && target.getAttribute("aria-hidden") !== "true") {
-				// スライドインするメニューは開いた直後はまだ画面外にあるため、遷移後に再確認する
-				if (overlayCheckTimer != null) window.clearTimeout(overlayCheckTimer);
-				overlayCheckTimer = window.setTimeout(() => {
-					overlayCheckTimer = null;
-					if (target.getAttribute("aria-hidden") === "true") return;
-					const style = window.getComputedStyle(target);
-					const rect = target.getBoundingClientRect();
-					if (style.position === "fixed" && rect.width > 0 && rect.height > 0 && intersectsViewport(rect, getViewportRect())) {
-						stopPhysicsEngine();
-					}
-				}, 400);
-			}
-		}
-		schedulePrune();
-	});
-	mutationObserver.observe(document.body, {
-		childList: true,
-		subtree: true,
-		attributes: true,
-		attributeFilter: ["class", "hidden", "open", "aria-hidden", "inert"],
-	});
-
-	// 画面回転やリサイズで壁が古い寸法のまま残ると、要素が画面外へ抜けたり
-	// 見えない壁にぶつかったりするため、壁を作り直して箱を画面内へ戻す。
-	let resizeFrameId: number | null = null;
-	const handleResize = (): void => {
-		if (resizeFrameId != null) return;
-		resizeFrameId = window.requestAnimationFrame(() => {
-			resizeFrameId = null;
-			width = window.innerWidth;
-			height = window.innerHeight;
-			buildWalls();
-			boxes.forEach((box) => {
-				const x = Math.min(Math.max(box.body.position.x, box.w / 2), Math.max(box.w / 2, width - box.w / 2));
-				const y = Math.min(box.body.position.y, height - box.h / 2);
-				if (x !== box.body.position.x || y !== box.body.position.y) {
-					Body.setPosition(box.body, { x, y });
-					Body.setVelocity(box.body, { x: 0, y: 0 });
-				}
-				box.spawnX = getSpawnX(box.spawnX, box.w);
-				syncElementTransform(box);
-			});
-		});
-	};
-	window.addEventListener("resize", handleResize);
-	window.addEventListener("orientationchange", handleResize);
-
 	// --- ループ処理 ---
 	const runner: Matter.Runner = Runner.create();
 	let frameId: number | null = null;
+	let paused = false;
+	let stopped = false;
 
 	const renderLoop = (): void => {
 		Runner.tick(runner, engine, 1000 / 60);
@@ -962,7 +937,96 @@ export function initializePhysicsEngine(selectors: string[] | string = defaultSe
 	};
 	frameId = requestAnimationFrame(renderLoop);
 
+	// サイドバーメニューが開いている間は物理を止めてメニューを操作できるようにし、
+	// 閉じたら再開する。以前は「aria-hiddenが外れたfixed要素」を覆いとみなして
+	// 重力自体を終了していたが、ページ遷移直後にヘッダー側の初期化が
+	// 覆いラベルのaria-hiddenをfalseへ書き換えるため、遷移先で誤って終了していた。
+	// メニューの開閉はチェックボックスの状態そのもので判定する。
+	const syncMenuState = (): void => {
+		if (stopped) return;
+		const toggle = document.getElementById("mobile-menu-toggle") as HTMLInputElement | null;
+		const menuOpen = toggle?.checked === true;
+		if (menuOpen === paused) return;
+		paused = menuOpen;
+		if (paused) {
+			if (frameId != null) {
+				cancelAnimationFrame(frameId);
+				frameId = null;
+			}
+			detachMouseListeners();
+			document.documentElement.setAttribute("data-gravity-menu-open", "");
+		} else {
+			document.documentElement.removeAttribute("data-gravity-menu-open");
+			attachMouseListeners();
+			if (frameId == null) {
+				frameId = requestAnimationFrame(renderLoop);
+			}
+		}
+	};
+	const handleMenuToggleChange = (event: Event): void => {
+		if (event.target instanceof HTMLElement && event.target.id === "mobile-menu-toggle") {
+			syncMenuState();
+		}
+	};
+	document.addEventListener("change", handleMenuToggleChange, true);
+
+	mutationObserver = new MutationObserver((mutations) => {
+		for (const mutation of mutations) {
+			const target = mutation.target;
+			if (!(target instanceof HTMLElement)) continue;
+			if (target instanceof HTMLDialogElement && target.open) {
+				// モーダルは重力を終了してそちらを操作できるようにする。
+				// 落ちた要素以外は触れない状態のため、覆いの中身が触れないまま残ると詰む。
+				stopPhysicsEngine();
+				return;
+			}
+			// 閉じるボタン・Escape・リンク経由の閉じ方はchangeイベントを出さないため、
+			// メニュー本体のaria-hidden変化でも開閉を同期する。
+			if (target.id === "mobile-nav" && mutation.attributeName === "aria-hidden") {
+				syncMenuState();
+			}
+		}
+		schedulePrune();
+	});
+	mutationObserver.observe(document.body, {
+		childList: true,
+		subtree: true,
+		attributes: true,
+		attributeFilter: ["class", "hidden", "open", "aria-hidden", "inert"],
+	});
+	// メニューを開いたまま遷移してきた場合など、開始時点で開いていれば止めておく
+	syncMenuState();
+
+	// 画面回転やリサイズで壁が古い寸法のまま残ると、要素が画面外へ抜けたり
+	// 見えない壁にぶつかったりするため、壁を作り直して箱を画面内へ戻す。
+	let resizeFrameId: number | null = null;
+	const handleResize = (): void => {
+		if (resizeFrameId != null) return;
+		resizeFrameId = window.requestAnimationFrame(() => {
+			resizeFrameId = null;
+			width = window.innerWidth;
+			height = window.innerHeight;
+			buildWalls();
+			boxes.forEach((box) => {
+				const x = Math.min(Math.max(box.body.position.x, box.w / 2), Math.max(box.w / 2, width - box.w / 2));
+				const y = Math.min(box.body.position.y, height - box.h / 2);
+				if (x !== box.body.position.x || y !== box.body.position.y) {
+					Body.setPosition(box.body, { x, y });
+					Body.setVelocity(box.body, { x: 0, y: 0 });
+				}
+				box.spawnX = getSpawnX(box.spawnX, box.w);
+				syncElementTransform(box);
+			});
+		});
+	};
+	window.addEventListener("resize", handleResize);
+	window.addEventListener("orientationchange", handleResize);
+
 	activeCleanup = () => {
+		stopped = true;
+		document.removeEventListener("change", handleMenuToggleChange, true);
+		document.documentElement.removeAttribute("data-gravity-menu-open");
+		detachMouseListeners();
 		if (syncFrameId != null) {
 			cancelAnimationFrame(syncFrameId);
 			syncFrameId = null;
@@ -975,10 +1039,6 @@ export function initializePhysicsEngine(selectors: string[] | string = defaultSe
 		if (resizeFrameId != null) {
 			cancelAnimationFrame(resizeFrameId);
 			resizeFrameId = null;
-		}
-		if (overlayCheckTimer != null) {
-			window.clearTimeout(overlayCheckTimer);
-			overlayCheckTimer = null;
 		}
 		window.removeEventListener("resize", handleResize);
 		window.removeEventListener("orientationchange", handleResize);
