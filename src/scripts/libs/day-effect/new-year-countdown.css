@@ -1,36 +1,221 @@
 .new-year-countdown {
 	position: fixed;
 	left: 50%;
-	bottom: max(1rem, env(safe-area-inset-bottom));
+	bottom: calc(0.75rem + env(safe-area-inset-bottom, 0px));
 	transform: translateX(-50%);
-	z-index: 50;
-	pointer-events: none;
-	padding: 0.6rem 1.2rem;
-	border-radius: 999px;
-	border: 1px solid rgba(245, 197, 66, 0.65);
-	background: rgba(10, 10, 18, 0.72);
+	z-index: 35;
+	box-sizing: border-box;
+	width: min(24rem, calc(100vw - 2rem));
+	padding: 0.85rem 2.25rem 0.95rem;
+	border: 1px solid rgba(212, 175, 55, 0.75);
+	border-radius: 1rem;
+	/* 内側にもう一本の金線を引いて、二重枠にする */
+	box-shadow:
+		inset 0 0 0 3px rgba(10, 12, 24, 0.88),
+		inset 0 0 0 4px rgba(212, 175, 55, 0.35),
+		0 12px 32px rgba(0, 0, 0, 0.45);
+	background:
+		linear-gradient(180deg, rgba(185, 28, 28, 0.22), rgba(185, 28, 28, 0) 42%),
+		rgba(10, 12, 24, 0.88);
 	color: #fff8e1;
-	font-variant-numeric: tabular-nums;
 	text-align: center;
-	backdrop-filter: blur(6px);
+	backdrop-filter: blur(8px);
+	-webkit-backdrop-filter: blur(8px);
+	animation: new-year-countdown-in 480ms cubic-bezier(0.22, 1, 0.36, 1) both;
+	transition:
+		opacity 600ms ease,
+		transform 600ms ease,
+		border-color 600ms ease,
+		box-shadow 600ms ease;
+}
+
+.new-year-countdown.is-final-minute {
+	border-color: rgba(245, 197, 66, 0.95);
+	box-shadow:
+		inset 0 0 0 3px rgba(10, 12, 24, 0.88),
+		inset 0 0 0 4px rgba(245, 197, 66, 0.55),
+		0 0 24px rgba(245, 197, 66, 0.35),
+		0 12px 32px rgba(0, 0, 0, 0.45);
+}
+
+.new-year-countdown.is-leaving {
+	opacity: 0;
+	transform: translate(-50%, 0.75rem);
+	pointer-events: none;
 }
 
 .new-year-countdown__label {
 	display: block;
 	font-size: 0.72rem;
-	letter-spacing: 0.18em;
-	opacity: 0.85;
+	font-weight: 700;
+	letter-spacing: 0.28em;
+	text-indent: 0.28em;
+	color: rgba(255, 248, 225, 0.82);
 }
 
-.new-year-countdown__time {
+.new-year-countdown__units {
+	display: flex;
+	justify-content: center;
+	align-items: flex-start;
+	gap: clamp(0.5rem, 4vw, 1.25rem);
+	margin-top: 0.3rem;
+}
+
+.new-year-countdown__units[hidden] {
+	display: none;
+}
+
+.new-year-countdown__unit {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	min-width: 3.2rem;
+}
+
+.new-year-countdown__unit[hidden] {
+	display: none;
+}
+
+.new-year-countdown__value {
+	font-size: clamp(1.9rem, 9vw, 2.6rem);
+	font-weight: 700;
+	line-height: 1.05;
+	font-variant-numeric: tabular-nums;
+	color: #f5c542;
+	text-shadow: 0 0 18px rgba(245, 197, 66, 0.35);
+}
+
+.new-year-countdown__unit-label {
+	margin-top: 0.15rem;
+	font-size: 0.68rem;
+	letter-spacing: 0.2em;
+	text-indent: 0.2em;
+	color: rgba(255, 248, 225, 0.7);
+}
+
+.new-year-countdown__unit.is-tick .new-year-countdown__value {
+	animation: new-year-countdown-tick 420ms ease-out;
+}
+
+.new-year-countdown__greeting {
+	margin-top: 0.35rem;
+	animation: new-year-countdown-greeting-in 700ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.new-year-countdown__greeting[hidden] {
+	display: none;
+}
+
+.new-year-countdown__greeting-year {
 	display: block;
-	font-size: clamp(1.4rem, 6vw, 2.2rem);
+	font-size: clamp(1.5rem, 7vw, 2rem);
 	font-weight: 700;
 	line-height: 1.15;
-	color: #ffd700;
+	letter-spacing: 0.12em;
+	color: #f5c542;
 }
 
-.new-year-countdown--greeting .new-year-countdown__time {
-	font-size: clamp(1.1rem, 5vw, 1.8rem);
+.new-year-countdown__greeting-text {
+	display: block;
+	margin-top: 0.25rem;
+	font-size: clamp(0.95rem, 4.6vw, 1.2rem);
+	font-weight: 700;
+	line-height: 1.4;
 	color: #ffffff;
+	overflow-wrap: anywhere;
+}
+
+.new-year-countdown__close {
+	position: absolute;
+	top: 0.35rem;
+	right: 0.45rem;
+	width: 1.75rem;
+	height: 1.75rem;
+	padding: 0;
+	border: 0;
+	border-radius: 999px;
+	background: transparent;
+	color: rgba(255, 248, 225, 0.65);
+	font-size: 1.05rem;
+	line-height: 1;
+	cursor: pointer;
+}
+
+.new-year-countdown__close:hover,
+.new-year-countdown__close:focus-visible {
+	background: rgba(255, 248, 225, 0.14);
+	color: #fff8e1;
+}
+
+@keyframes new-year-countdown-in {
+	from {
+		opacity: 0;
+		transform: translate(-50%, 1rem);
+	}
+	to {
+		opacity: 1;
+		transform: translate(-50%, 0);
+	}
+}
+
+@keyframes new-year-countdown-tick {
+	0% {
+		transform: scale(1.14);
+	}
+	100% {
+		transform: scale(1);
+	}
+}
+
+@keyframes new-year-countdown-greeting-in {
+	from {
+		opacity: 0;
+		transform: translateY(0.5rem) scale(0.97);
+	}
+	to {
+		opacity: 1;
+		transform: translateY(0) scale(1);
+	}
+}
+
+@media (max-width: 400px) {
+	.new-year-countdown {
+		padding: 0.75rem 1.9rem 0.85rem;
+	}
+
+	.new-year-countdown__unit {
+		min-width: 2.7rem;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.new-year-countdown,
+	.new-year-countdown__greeting,
+	.new-year-countdown__unit.is-tick .new-year-countdown__value {
+		animation: none;
+	}
+
+	.new-year-countdown {
+		transition: none;
+	}
+}
+
+@media (forced-colors: active) {
+	.new-year-countdown {
+		border: 1px solid CanvasText;
+		background: Canvas;
+		color: CanvasText;
+		box-shadow: none;
+		backdrop-filter: none;
+	}
+
+	.new-year-countdown__label,
+	.new-year-countdown__value,
+	.new-year-countdown__unit-label,
+	.new-year-countdown__greeting-year,
+	.new-year-countdown__greeting-text,
+	.new-year-countdown__close {
+		color: CanvasText;
+		text-shadow: none;
+	}
 }
