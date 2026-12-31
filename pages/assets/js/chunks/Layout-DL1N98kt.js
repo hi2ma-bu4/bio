@@ -162,4 +162,4 @@ const $$Layout = createComponent(($$result, $$props, $$slots) => {
 }, "/home/runner/work/bio/bio/src/layouts/Layout.astro", "self");
 
 export { $$Layout as $, createUrl as c };
-//# sourceMappingURL=Layout-DwbitzHT.js.map
+//# sourceMappingURL=Layout-DL1N98kt.js.map
