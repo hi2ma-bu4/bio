@@ -500,7 +500,6 @@ function preloadFireworks(): void {
 /**
  * 紙吹雪プリセットを先読みして登録だけ済ませる（表示はまだしない）
  * 花火の最中に済ませておき、花火終了と同時に切り替えられるようにする。
- * theme-gold のCSS注入もここで済むが、クラスを付けるまでは見た目は変わらない。
  */
 function preloadConfetti(): void {
 	if (confettiReady || prefersReducedMotion()) return;
@@ -543,10 +542,9 @@ async function showBg(kind: "fireworks" | "confetti", gen: number): Promise<void
 
 	if (kind === "confetti") {
 		// ページ遷移で head が差し替わると theme-gold の style が消えるため、
-		// 表示のたびに注入し直す（クラスを付けるまでは見た目は変わらない）
-		const { tsParticles } = await import("@tsparticles/engine");
-		const { loadNewYearPreset } = await import("../tsparticles/new-year");
-		await loadNewYearPreset(tsParticles, false);
+		// 表示のたびにCSSの注入だけし直す（プリセットは読み込み直さない）
+		const { injectThemeGoldStyle } = await import("./theme-gold");
+		injectThemeGoldStyle();
 		if (gen !== generation || phase !== expectedPhase) return;
 		if (bgKind === kind && bgContainer) return;
 	}
@@ -613,12 +611,10 @@ function enterConfetti(): void {
 	document.body.classList.add("theme-gold");
 	if (prefersReducedMotion()) {
 		// 動きを減らす設定では紙吹雪も出さず、テーマ色だけ新年にする。
-		// theme-gold のCSSはプリセット側にあるため、注入だけ行う
-		void (async (): Promise<void> => {
-			const { tsParticles } = await import("@tsparticles/engine");
-			const { loadNewYearPreset } = await import("../tsparticles/new-year");
-			await loadNewYearPreset(tsParticles, false);
-		})().catch(() => undefined);
+		// CSSの注入だけ行い、tsparticles は読み込まない
+		void import("./theme-gold")
+			.then(({ injectThemeGoldStyle }) => injectThemeGoldStyle())
+			.catch(() => undefined);
 		scheduleExpiry();
 		return;
 	}
@@ -784,6 +780,11 @@ export function startNewYearCountdown(): void {
 			return;
 		}
 		document.body.classList.add("theme-gold");
+		// 遷移で消えた theme-gold のCSSを注入し直す
+		// （動きを減らす設定では紙吹雪を出さないため、ここでも注入する）
+		void import("./theme-gold")
+			.then(({ injectThemeGoldStyle }) => injectThemeGoldStyle())
+			.catch(() => undefined);
 		document.addEventListener("visibilitychange", onVisibilityChange);
 		if (!prefersReducedMotion()) void showBg("confetti", generation);
 		scheduleExpiry();
