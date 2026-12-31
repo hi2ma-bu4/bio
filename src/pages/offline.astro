@@ -5,12 +5,38 @@ import ErrorLayout from "../layouts/ErrorLayout.astro";
 ---
 
 <ErrorLayout title="Offline" description="オフラインのためページを表示できません。">
-	<section class="text-center py-20">
+	<section class="text-center py-10">
 		<h1 class="text-6xl md:text-8xl font-extrabold mb-8">
 			<span class="text-transparent bg-clip-text bg-linear-to-r from-sky-500 to-indigo-600 dark:from-sky-400 dark:to-indigo-500"> Offline </span>
 		</h1>
 		<h2 class="text-2xl md:text-3xl font-bold mb-6 text-slate-800 dark:text-slate-200">オフラインです</h2>
-		<p class="text-lg text-slate-600 dark:text-slate-400 mb-12 max-w-md mx-auto">接続が回復したら、もう一度お試しください。キャッシュ済みのページはそのまま開けます。</p>
+		<p class="text-lg text-slate-600 dark:text-slate-400 mb-8 max-w-md mx-auto">接続が回復したら、もう一度お試しください。キャッシュ済みのページはそのまま開けます。</p>
+
+		<div id="online-banner" hidden class="mb-8 mx-auto max-w-md rounded-lg border border-emerald-300 bg-emerald-50 px-4 py-3 text-emerald-800 dark:border-emerald-700 dark:bg-emerald-950 dark:text-emerald-200">
+			<p class="font-bold mb-2">つながりました</p>
+			<button id="online-reload" type="button" class="px-4 py-2 rounded-lg bg-emerald-600 text-white font-medium hover:bg-emerald-700 transition-colors">ページを読み直す</button>
+		</div>
+
+		<div class="mx-auto mb-10 max-w-xl text-left">
+			<div class="flex items-end justify-between gap-3 mb-2 px-1">
+				<p class="font-bold text-slate-800 dark:text-slate-200">圏外キャッチ</p>
+				<p class="text-sm text-slate-600 dark:text-slate-400">
+					スコア <span id="game-score" class="font-bold tabular-nums">0</span>
+					<span class="mx-1">/</span> ベスト <span id="game-best" class="font-bold tabular-nums">0</span>
+					<span class="mx-1">/</span> <span id="game-lives" aria-label="残りライフ">♥♥♥</span>
+				</p>
+			</div>
+			<div class="relative overflow-hidden rounded-xl border border-slate-300 dark:border-slate-700 shadow-lg">
+				<canvas id="offline-game" class="block w-full touch-none select-none" width="720" height="420" role="img" aria-label="落ちてくる電波をアンテナで受け止めるゲーム"></canvas>
+				<div id="game-overlay" class="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-slate-900/35 px-4 text-center">
+					<p id="game-message" class="text-white font-bold text-lg drop-shadow">落ちてくる電波を受け止めよう。ノイズは避けてね。</p>
+					<button id="game-start" type="button" class="px-6 py-3 rounded-lg bg-primary-600 text-white text-lg font-medium hover:bg-primary-700 transition-colors shadow-lg">あそぶ</button>
+					<p class="text-white/85 text-sm drop-shadow">左右キー / マウス / 指ドラッグでアンテナ移動</p>
+				</div>
+			</div>
+			<p id="game-status" class="sr-only" aria-live="polite"></p>
+		</div>
+
 		<div class="flex justify-center">
 			<a href={BASE_DIR} class="inline-flex items-center gap-2 px-6 py-3 rounded-lg text-lg font-medium bg-primary-600 text-white hover:bg-primary-700 transition-colors shadow-lg">
 				<HomeIcon class="w-5 h-5" />
@@ -18,4 +44,358 @@ import ErrorLayout from "../layouts/ErrorLayout.astro";
 			</a>
 		</div>
 	</section>
+
+	<script is:inline>
+		(() => {
+			const canvas = document.getElementById("offline-game");
+			const overlay = document.getElementById("game-overlay");
+			const message = document.getElementById("game-message");
+			const startButton = document.getElementById("game-start");
+			const scoreEl = document.getElementById("game-score");
+			const bestEl = document.getElementById("game-best");
+			const livesEl = document.getElementById("game-lives");
+			const statusEl = document.getElementById("game-status");
+			const banner = document.getElementById("online-banner");
+			if (!canvas || !overlay || !startButton) return;
+			const ctx = canvas.getContext("2d");
+			const W = 720;
+			const H = 420;
+			const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+			let best = 0;
+			try {
+				best = Number(localStorage.getItem("offline-game-best")) || 0;
+			} catch {}
+			bestEl.textContent = String(best);
+
+			let raf = 0;
+			let playing = false;
+			let last = 0;
+			let score = 0;
+			let lives = 3;
+			let elapsed = 0;
+			let spawnTimer = 0;
+			let catcherX = W / 2;
+			let targetX = W / 2;
+			let keys = { left: false, right: false };
+			let items = [];
+			let particles = [];
+			let shake = 0;
+
+			const isDark = () => document.documentElement.classList.contains("dark");
+
+			function resize() {
+				const rect = canvas.getBoundingClientRect();
+				const dpr = Math.min(window.devicePixelRatio || 1, 2);
+				canvas.width = Math.round(rect.width * dpr);
+				canvas.height = Math.round((rect.width * H) / W * dpr);
+				canvas.style.height = `${(rect.width * H) / W}px`;
+			}
+			resize();
+			window.addEventListener("resize", () => {
+				resize();
+				if (!playing) draw(0);
+			});
+
+			function spawn() {
+				const roll = Math.random();
+				const type = roll < 0.14 ? "noise" : roll < 0.2 ? "gold" : "signal";
+				items.push({
+					type,
+					x: 36 + Math.random() * (W - 72),
+					y: -30,
+					vy: (118 + Math.random() * 72 + elapsed * 2.6) * (reduced ? 0.7 : 1),
+					sway: Math.random() * Math.PI * 2,
+					rot: (Math.random() - 0.5) * 0.6,
+				});
+			}
+
+			function burst(x, y, color) {
+				if (reduced) return;
+				for (let i = 0; i < 10; i++) {
+					const a = Math.random() * Math.PI * 2;
+					const v = 40 + Math.random() * 110;
+					particles.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 40, life: 0.55, color });
+				}
+			}
+
+			function drawSignal(x, y, scale, color) {
+				ctx.save();
+				ctx.translate(x, y);
+				ctx.strokeStyle = color;
+				ctx.lineCap = "round";
+				for (let i = 0; i < 3; i++) {
+					ctx.lineWidth = 5 * scale;
+					ctx.beginPath();
+					ctx.arc(0, 10 * scale, (8 + i * 8) * scale, Math.PI * 1.18, Math.PI * 1.82);
+					ctx.stroke();
+				}
+				ctx.fillStyle = color;
+				ctx.beginPath();
+				ctx.arc(0, 10 * scale, 4.5 * scale, 0, Math.PI * 2);
+				ctx.fill();
+				ctx.restore();
+			}
+
+			function draw(dt) {
+				const sx = canvas.width / W;
+				const sy = canvas.height / H;
+				ctx.setTransform(sx, 0, 0, sy, 0, 0);
+				const dark = isDark();
+				const grad = ctx.createLinearGradient(0, 0, 0, H);
+				if (dark) {
+					grad.addColorStop(0, "#0b1226");
+					grad.addColorStop(1, "#1e1b4b");
+				} else {
+					grad.addColorStop(0, "#e0f2fe");
+					grad.addColorStop(1, "#e0e7ff");
+				}
+				ctx.fillStyle = grad;
+				ctx.fillRect(0, 0, W, H);
+
+				// 背景の星・点
+				ctx.fillStyle = dark ? "rgba(255,255,255,0.5)" : "rgba(79,70,229,0.25)";
+				for (let i = 0; i < 42; i++) {
+					const x = (i * 173) % W;
+					const y = (i * 97) % (H - 70);
+					const tw = reduced ? 1 : 0.6 + 0.4 * Math.sin(elapsed * 2 + i);
+					ctx.globalAlpha = 0.35 * tw + 0.15;
+					ctx.beginPath();
+					ctx.arc(x, y, i % 5 === 0 ? 2.4 : 1.4, 0, Math.PI * 2);
+					ctx.fill();
+				}
+				ctx.globalAlpha = 1;
+
+				if (shake > 0) {
+					ctx.translate((Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake);
+				}
+
+				// 地面
+				ctx.fillStyle = dark ? "#312e81" : "#c7d2fe";
+				ctx.fillRect(0, H - 34, W, 34);
+				ctx.fillStyle = dark ? "#4338ca" : "#a5b4fc";
+				ctx.fillRect(0, H - 34, W, 4);
+
+				// アイテム
+				for (const it of items) {
+					ctx.save();
+					ctx.translate(it.x, it.y);
+					ctx.rotate(it.rot);
+					if (it.type === "noise") {
+						ctx.strokeStyle = "#f43f5e";
+						ctx.lineWidth = 7;
+						ctx.lineCap = "round";
+						ctx.beginPath();
+						ctx.moveTo(-13, -13);
+						ctx.lineTo(13, 13);
+						ctx.moveTo(13, -13);
+						ctx.lineTo(-13, 13);
+						ctx.stroke();
+					} else if (it.type === "gold") {
+						ctx.shadowColor = "#f59e0b";
+						ctx.shadowBlur = 18;
+						drawSignal(0, -8, 1.25, "#f59e0b");
+					} else {
+						drawSignal(0, -8, 1, dark ? "#38bdf8" : "#0284c7");
+					}
+					ctx.restore();
+				}
+
+				// パーティクル
+				for (const p of particles) {
+					ctx.globalAlpha = Math.max(p.life / 0.55, 0);
+					ctx.fillStyle = p.color;
+					ctx.beginPath();
+					ctx.arc(p.x, p.y, 3.2, 0, Math.PI * 2);
+					ctx.fill();
+				}
+				ctx.globalAlpha = 1;
+
+				// アンテナ（キャッチャー）
+				const cy = H - 34;
+				ctx.save();
+				ctx.translate(catcherX, cy);
+				ctx.strokeStyle = dark ? "#e2e8f0" : "#334155";
+				ctx.lineWidth = 6;
+				ctx.lineCap = "round";
+				ctx.beginPath();
+				ctx.moveTo(0, 0);
+				ctx.lineTo(0, -44);
+				ctx.stroke();
+				// 受け皿
+				ctx.strokeStyle = "#6366f1";
+				ctx.lineWidth = 8;
+				ctx.beginPath();
+				ctx.arc(0, -52, 52, Math.PI * 0.12, Math.PI * 0.88);
+				ctx.stroke();
+				ctx.fillStyle = "#f43f5e";
+				ctx.beginPath();
+				ctx.arc(0, -44, 7, 0, Math.PI * 2);
+				ctx.fill();
+				// 電波リング
+				if (!reduced) {
+					const pulse = (elapsed % 1.6) / 1.6;
+					ctx.strokeStyle = dark ? "rgba(56,189,248,0.7)" : "rgba(2,132,199,0.6)";
+					ctx.lineWidth = 3;
+					ctx.globalAlpha = 1 - pulse;
+					ctx.beginPath();
+					ctx.arc(0, -44, 12 + pulse * 34, Math.PI * 1.15, Math.PI * 1.85);
+					ctx.stroke();
+					ctx.globalAlpha = 1;
+				}
+				ctx.restore();
+			}
+
+			function updateHud() {
+				scoreEl.textContent = String(score);
+				bestEl.textContent = String(best);
+				livesEl.textContent = "♥".repeat(Math.max(lives, 0)) + "♡".repeat(Math.max(3 - lives, 0));
+			}
+
+			function endGame() {
+				playing = false;
+				cancelAnimationFrame(raf);
+				if (score > best) {
+					best = score;
+					try {
+						localStorage.setItem("offline-game-best", String(best));
+					} catch {}
+				}
+				updateHud();
+				message.textContent = `おしまい。スコア ${score}（ベスト ${best}）。電波、戻ってくるといいね。`;
+				startButton.textContent = "もう一回";
+				overlay.hidden = false;
+				statusEl.textContent = `ゲーム終了。スコア ${score}`;
+				draw(0);
+			}
+
+			function frame(now) {
+				if (!playing) return;
+				const dt = Math.min((now - last) / 1000, 0.05);
+				last = now;
+				elapsed += dt;
+				shake = Math.max(shake - dt * 26, 0);
+
+				const speed = 560;
+				if (keys.left) targetX -= speed * dt;
+				if (keys.right) targetX += speed * dt;
+				targetX = Math.max(56, Math.min(W - 56, targetX));
+				catcherX += (targetX - catcherX) * Math.min(dt * 18, 1);
+
+				spawnTimer -= dt;
+				if (spawnTimer <= 0) {
+					spawn();
+					spawnTimer = Math.max(0.45, 1.05 - elapsed * 0.012);
+				}
+
+				const catchY = H - 92;
+				items = items.filter((it) => {
+					it.y += it.vy * dt;
+					it.x += Math.sin(elapsed * 2.4 + it.sway) * 22 * dt;
+					if (it.y >= catchY && it.y <= catchY + 34 && Math.abs(it.x - catcherX) <= 56) {
+						if (it.type === "noise") {
+							lives -= 1;
+							shake = reduced ? 0 : 10;
+							burst(it.x, it.y, "#f43f5e");
+							updateHud();
+							if (lives <= 0) endGame();
+						} else {
+							score += it.type === "gold" ? 5 : 1;
+							burst(it.x, it.y, it.type === "gold" ? "#f59e0b" : "#38bdf8");
+							updateHud();
+						}
+						return false;
+					}
+					if (it.y > H - 20) {
+						if (it.type !== "noise") {
+							lives -= 1;
+							updateHud();
+							if (lives <= 0) endGame();
+						}
+						return false;
+					}
+					return true;
+				});
+				particles = particles.filter((p) => {
+					p.life -= dt;
+					p.x += p.vx * dt;
+					p.y += p.vy * dt;
+					p.vy += 260 * dt;
+					return p.life > 0;
+				});
+
+				draw(dt);
+				if (playing) raf = requestAnimationFrame(frame);
+			}
+
+			function start() {
+				score = 0;
+				lives = 3;
+				elapsed = 0;
+				spawnTimer = 0.2;
+				items = [];
+				particles = [];
+				catcherX = W / 2;
+				targetX = W / 2;
+				updateHud();
+				overlay.hidden = true;
+				playing = true;
+				last = performance.now();
+				statusEl.textContent = "ゲーム開始";
+				cancelAnimationFrame(raf);
+				raf = requestAnimationFrame(frame);
+			}
+
+			startButton.addEventListener("click", start);
+			window.addEventListener("keydown", (e) => {
+				if (e.key === "ArrowLeft" || e.key === "a" || e.key === "A") keys.left = true;
+				if (e.key === "ArrowRight" || e.key === "d" || e.key === "D") keys.right = true;
+				if (playing && (e.key.startsWith("Arrow") || e.key === " ")) e.preventDefault();
+				if (!playing && (e.key === " " || e.key === "Enter") && document.activeElement === startButton) return;
+			});
+			window.addEventListener("keyup", (e) => {
+				if (e.key === "ArrowLeft" || e.key === "a" || e.key === "A") keys.left = false;
+				if (e.key === "ArrowRight" || e.key === "d" || e.key === "D") keys.right = false;
+			});
+
+			function pointerToX(e) {
+				const rect = canvas.getBoundingClientRect();
+				return ((e.clientX - rect.left) / rect.width) * W;
+			}
+			window.addEventListener("pointermove", (e) => {
+				if (playing) targetX = pointerToX(e);
+			});
+			canvas.addEventListener("pointerdown", (e) => {
+				if (playing) targetX = pointerToX(e);
+			});
+			document.addEventListener("visibilitychange", () => {
+				if (document.hidden && playing) {
+					playing = false;
+					cancelAnimationFrame(raf);
+					message.textContent = "一時停止中。";
+					startButton.textContent = "つづける";
+					overlay.hidden = false;
+					// つづける場合はスコア等を保持したまま再開する
+					startButton.onclick = () => {
+						startButton.onclick = null;
+						overlay.hidden = true;
+						playing = true;
+						last = performance.now();
+						raf = requestAnimationFrame(frame);
+					};
+				}
+			});
+
+			window.addEventListener("online", () => {
+				if (banner) banner.hidden = false;
+			});
+			const reloadButton = document.getElementById("online-reload");
+			if (reloadButton) reloadButton.addEventListener("click", () => location.reload());
+			if (navigator.onLine && banner && location.pathname.includes("offline")) {
+				// 直接開いた場合は出さない（本当に復帰した時だけ online イベントで出す）
+			}
+
+			updateHud();
+			draw(0);
+		})();
+	</script>
 </ErrorLayout>
