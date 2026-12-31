@@ -540,14 +540,6 @@ async function showBg(kind: "fireworks" | "confetti", gen: number): Promise<void
 	if (!document.getElementById("bg-canvas")) return;
 	if (bgKind === kind && bgContainer) return;
 
-	if (kind === "confetti") {
-		// ページ遷移で head が差し替わると theme-gold の style が消えるため、
-		// 表示のたびにCSSの注入だけし直す（プリセットは読み込み直さない）
-		const { injectThemeGoldStyle } = await import("./theme-gold");
-		injectThemeGoldStyle();
-		if (gen !== generation || phase !== expectedPhase) return;
-		if (bgKind === kind && bgContainer) return;
-	}
 
 	// 切り替えは必ず破棄してから。重ねて load しない
 	destroyBg();
@@ -610,11 +602,7 @@ function enterConfetti(): void {
 	updateAllToggleButtonsUI();
 	document.body.classList.add("theme-gold");
 	if (prefersReducedMotion()) {
-		// 動きを減らす設定では紙吹雪も出さず、テーマ色だけ新年にする。
-		// CSSの注入だけ行い、tsparticles は読み込まない
-		void import("./theme-gold")
-			.then(({ injectThemeGoldStyle }) => injectThemeGoldStyle())
-			.catch(() => undefined);
+		// 動きを減らす設定では紙吹雪も出さず、テーマ色だけ新年にする
 		scheduleExpiry();
 		return;
 	}
@@ -780,11 +768,6 @@ export function startNewYearCountdown(): void {
 			return;
 		}
 		document.body.classList.add("theme-gold");
-		// 遷移で消えた theme-gold のCSSを注入し直す
-		// （動きを減らす設定では紙吹雪を出さないため、ここでも注入する）
-		void import("./theme-gold")
-			.then(({ injectThemeGoldStyle }) => injectThemeGoldStyle())
-			.catch(() => undefined);
 		document.addEventListener("visibilitychange", onVisibilityChange);
 		if (!prefersReducedMotion()) void showBg("confetti", generation);
 		scheduleExpiry();

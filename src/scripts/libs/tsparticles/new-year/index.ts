@@ -8,8 +8,8 @@ import { initOptions } from "./options.js";
 
 /**
  * 新年（紙吹雪・金粉）プリセットをロードする
- * theme-gold のCSS注入はここでは行わない。呼び出し側が
- * day-effect/theme-gold.ts の injectThemeGoldStyle で注入する。
+ * theme-gold は global.css の共通テーマとして定義されているため、
+ * ここではパーティクルの登録だけを行う。
  * @param engine - tsparticlesエンジン
  * @param refresh - ロード後にリフレッシュするかどうか
  */

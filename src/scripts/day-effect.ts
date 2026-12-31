@@ -285,13 +285,9 @@ async function initParticles() {
 		}
 		case "new-year": {
 			const { loadNewYearPreset } = await import("./libs/tsparticles/new-year");
-			const { injectThemeGoldStyle } = await import("./libs/day-effect/theme-gold");
 			loadPreset = loadNewYearPreset;
 			pageThemeClass = "theme-gold";
-			injectThemeGoldStyle();
-			// 遷移で head が差し替わると theme-gold の注入 style が消えるため、
-			// CSSの注入だけ入れ直す（プリセットは読み込み直さない）
-			lifecycle.addUpdate(injectThemeGoldStyle);
+			void import("./libs/day-effect/new-year-greeting").then(({ showNewYearGreeting }) => showNewYearGreeting());
 			break;
 		}
 		default: {
